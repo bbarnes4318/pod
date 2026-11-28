@@ -1,6 +1,7 @@
 import { briefPromptBlock, readBrief } from "../studio/executiveBrief";
 import { briefMismatches, BRIEF_MISMATCH_HELP, type ExecutiveBrief } from "@/lib/studio/executiveBrief";
 import { lockScriptRow, SCRIPT_LOCK_TX } from "../services/scriptLock";
+import { checkedLineHashes } from "../services/artifactProvenance";
 // Business → shared production.
 //
 //   createBusinessEpisode   approved opportunity + READY dossier → Episode +
@@ -820,7 +821,12 @@ export async function factCheckBusinessScript(
         scriptId, episodeId: script.episodeId, passed: status === "passed", status,
         warnings: warnings as unknown as Prisma.InputJsonValue, errors: errors as unknown as Prisma.InputJsonValue,
         provider: deps.judge ? `business:deterministic+fact_check${deps.judgeLabel ? `(${deps.judgeLabel})` : ""}` : "business:deterministic",
-        summary: { engine: "business", deterministic, semantic, overall, basis: overall === "FACT_CHECK_PASSED" ? "SEMANTIC" : null, totalErrors: errors.length, totalWarnings: warnings.length, claimCounts, evidenceFingerprint: snapshot.evidenceFingerprint } as Prisma.InputJsonValue,
+        summary: { engine: "business", deterministic, semantic, overall, basis: overall === "FACT_CHECK_PASSED" ? "SEMANTIC" : null, totalErrors: errors.length, totalWarnings: warnings.length, claimCounts, evidenceFingerprint: snapshot.evidenceFingerprint,
+          // Per-line hashes of the words this verdict covers. The shared release
+          // gate (uncheckedLineIndexes) reads them; without them it falls back to
+          // `dirty` flags, which nothing clears, so an edited business episode
+          // could never publish even after a passing re-check.
+          checkedLines: checkedLineHashes(content) } as Prisma.InputJsonValue,
         issues: { claims } as unknown as Prisma.InputJsonValue,
         evidenceCoverage: { factualLineCount: factual, factualLineWithValidEvidenceCount: factualCited, evidenceCoveragePercent: factual ? Math.round((factualCited / factual) * 100) : 100 } as Prisma.InputJsonValue,
       },
@@ -882,7 +888,7 @@ export async function recordBusinessFactReview(
         scriptId: script.id, episodeId: script.episodeId, passed: true, status: "passed", provider: "business:human_review",
         warnings: built.review.unresolved.map((u) => `Line ${u.lineIndex}: ${u.status} -> ${u.decision} by ${u.reviewedBy} — "${u.text.slice(0, 100)}" (${u.note.slice(0, 160)}; not independently verified)`) as unknown as Prisma.InputJsonValue,
         errors: [] as unknown as Prisma.InputJsonValue,
-        summary: { engine: "business", overall: "FACT_CHECK_PASSED", basis: "HUMAN_REVIEW", reviewedBy: built.review.actor, reason: built.review.reason, supersedes: v?.factCheckResultId ?? null } as Prisma.InputJsonValue,
+        summary: { engine: "business", overall: "FACT_CHECK_PASSED", basis: "HUMAN_REVIEW", reviewedBy: built.review.actor, reason: built.review.reason, supersedes: v?.factCheckResultId ?? null, checkedLines: checkedLineHashes(fresh.content) } as Prisma.InputJsonValue,
         issues: { claims, humanReview: built.review } as unknown as Prisma.InputJsonValue,
       },
     });
