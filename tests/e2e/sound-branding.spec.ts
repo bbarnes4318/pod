@@ -116,13 +116,26 @@ test.describe("Sound & Branding", () => {
     test.skip(!desktopOnly(ti));
     await seedAssets();
     await e2eDb().podcastSoundAssignment.deleteMany({ where: { podcastId: E2E.podcastId } });
-    await gotoSound(page);
-    await page.getByTestId("mode-custom").check();
-    await page.getByTestId("pool-outro-add").selectOption("e2e-outro-a");
-    await page.getByTestId("pool-stinger-add").selectOption("e2e-sting-a");
-    await page.getByTestId("sound-save").click();
-    await expect(page.getByTestId("sound-status")).toContainText(/enabled an intro\/outro but assigned no variant/i, { timeout: 15000 });
-    await expect(page.getByTestId("sound-status")).toBeInViewport();
+    // The precondition is "intro ENABLED, no intro variant". The show is shared
+    // with audio-asset-isolation.spec.ts, which saves it with both bookends
+    // switched off; relying on the default left this test saving a profile
+    // with no intro at all, which is (correctly) accepted. State it instead.
+    // Put back whatever it was afterwards: later suites (sound-diversity) save
+    // this same show and must not inherit this test's deliberately invalid setup.
+    const prior = await e2eDb().podcastProductionConfig.findUnique({ where: { podcastId: E2E.podcastId }, select: { defaultIntroEnabled: true, defaultOutroEnabled: true } });
+    await e2eDb().podcastProductionConfig.updateMany({ where: { podcastId: E2E.podcastId }, data: { defaultIntroEnabled: true, defaultOutroEnabled: true } });
+    try {
+      await gotoSound(page);
+      await page.getByTestId("mode-custom").check();
+      await expect(page.getByTestId("intro-enabled")).toBeChecked();
+      await page.getByTestId("pool-outro-add").selectOption("e2e-outro-a");
+      await page.getByTestId("pool-stinger-add").selectOption("e2e-sting-a");
+      await page.getByTestId("sound-save").click();
+      await expect(page.getByTestId("sound-status")).toContainText(/enabled an intro\/outro but assigned no variant/i, { timeout: 15000 });
+      await expect(page.getByTestId("sound-status")).toBeInViewport();
+    } finally {
+      if (prior) await e2eDb().podcastProductionConfig.updateMany({ where: { podcastId: E2E.podcastId }, data: prior });
+    }
   });
 
   test("Test 53: Preview Resolution shows three deterministic examples without creating episodes", async ({ page }, ti) => {

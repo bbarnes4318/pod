@@ -116,8 +116,62 @@ unavailable" instead of running unmetered.
 #### Part 5 — final polish (merged as #177)
 
 #173–#176 are merged; `main` = `86ee0f3`. This branch fixes defects found in
-them. **Checks run: `tsc` and tsx unit checks only, on the owner's machine,
-no database, no browser, no live provider.** CI: pending, to be run on the server.
+them. The table's "Checks run" column is what ran on the owner's machine
+(`tsc` and tsx unit checks). Integrated validation then ran in a cloud session,
+recorded under **Checks run (cloud session, 2026-11-28)** below.
+
+#### Checks run (cloud session, 2026-11-28)
+
+**Merge state:** #177 was squash-merged as `22056cd` at its `e8aa0ba` content,
+before the browser fixes below were pushed. Those fixes, the new acceptance
+spec and this record arrive in a follow-up PR from branch
+`claude/awesome-hawking-1qqb0e`, whose tree is identical to the tested `3b217b4`
+plus this document.
+
+No live LLM, TTS or research provider was called anywhere below. Fixtures and
+stubs are not live-provider validation.
+
+| What | Commit | Result line |
+| --- | --- | --- |
+| `bash scripts/ci/run.sh full` (Node 20.20.2, Docker, image built and booted) | `e8aa0ba` | `full: PASS  49 passed, 0 failed, 0 blocked` |
+| `bash scripts/ci/run.sh fast` (after the fixes below) | `3b217b4` | `fast: PASS  48 passed, 0 failed, 0 blocked` |
+| Known red `script-queue-tracking`, `business-engine` on `origin/main` @ `86ee0f3` (tsx directly, not through run.sh) | `86ee0f3` | `8 passed, 0 failed` and `96 passed, 0 failed`: **no longer red on main**; also pass on this branch |
+| Playwright, whole suite, before fixes | `e8aa0ba` | `439 passed, 9 failed, 239 skipped` |
+| Playwright, whole suite, after fixes (incl. 6 new acceptance tests) | `3b217b4` | `454 passed, 0 failed, 251 skipped` (skips are desktop-only tests on tablet/mobile) |
+| axe (`studio-a11y`, 16 routes × charcoal + light × 3 widths) | both runs | `102 passed, 0 failed` (no serious/critical violations) |
+
+The 9 failures and what was done:
+
+| Test | Class | Cause and fix |
+| --- | --- | --- |
+| `sound-branding` "Blocker 1: Save is clickable" (desktop, tablet) | Product defect | The save/validation message was at the top of a long page; Save is in a sticky footer at the bottom, so the result was off screen. Message moved into the footer beside Save (`SoundBranding.tsx`). |
+| `sound-branding` "Test 51" (desktop) | Test isolation | `audio-asset-isolation` saves the shared show with intro/outro off; Test 51 relied on the default (on). It now sets its precondition and restores the previous values afterwards. |
+| `studio-chrome` "New show" (all three widths) | Layout | Heading + two-line explanation + label sat above the first field (234/226/253px). Quick start now asks "Quick start: what is the show?" with the field directly under it and the explanation below as its description. |
+| `studio-chrome` "Home" (mobile, 310px > documented 240px) | Layout | A real long episode title wraps the briefing headline to three lines. On phones the action now sits under the headline and the explanation under the action (CSS order; reading order unchanged). |
+| `studio-chrome` "Episode detail" (tablet, mobile) | Test isolation | `production-chain` (desktop only) approves the shared "awaiting approval" fixture and never restored it, so later widths measured a different page. It now restores the fixture afterwards. |
+
+New Playwright coverage (`tests/e2e/studio-acceptance.spec.ts`, desktop,
+deterministic fixtures): approved Executive Producer brief stored on the created
+episode; a brief citing a story not in the episode and a host not seated is
+refused, nothing is created, the draft and brief are kept; scene-voiced
+episode shows as voiced scene by scene; measurements only from the playing
+render, newer render listed as not live; no measurement borrowed when the
+playing file has none; waveform read from the playing render's file and
+re-read for the new file when the render changes (across a reload).
+
+**Not covered:** the audition "Voice the N missing lines" recovery in a browser.
+Voicing calls the TTS provider on the server and there is no test seam for it
+(unlike Fish voice design), so a browser test needs either a live TTS call or
+a new seam in product code; unit coverage only (`test:chemistry-audition`).
+The waveform URL changing *without* a reload (after a re-voice poll) is not
+browser-tested. Bucket CORS still unverified. Live LLM/TTS runs still need an
+authorised budget.
+
+Environment notes for whoever repeats this: Docker Hub rate-limited the
+container (pulls via `mirror.gcr.io`); the image build needed
+`CI_BUILD_CA_BUNDLE` for the session's proxy; the project pins Playwright
+1.61.1 (Chromium build 1228) while the container had build 1243, linked
+locally. None of this changed the repository.
 
 | Area | What changed | Checks run |
 | --- | --- | --- |
@@ -133,11 +187,9 @@ them). The waveform's `fetch` needs the bucket to send CORS for **GET from
 `[{"AllowedOrigins":["https://podcast.hopwhistle.com"],"AllowedMethods":["GET","HEAD"],"AllowedHeaders":["Range"],"MaxAgeSeconds":3600}]`.
 Without it the panel says "Waveform unavailable" and playback still works.
 
-**Not done in Part 5 (needs the server or a cloud session, standing rule 1):**
+**Not done in Part 5** (P5, P6 except auditions, and P7 are done above):
 P4 product polish (library pagination, analytics queries, Quick Start recs,
-mobile), P5 the 8 Studio Chrome / Sound Branding browser failures, P6 new
-Playwright specs for Executive Producer / Auditions / Audio workspace, P7 full
-CI + Docker + boot + migration-from-empty, P8 screenshots at five widths in both
+mobile), P8 screenshots at five widths in both
 themes, P9 fixture end-to-end runs. Live LLM/TTS runs need an authorised budget.
 Older provider actions (`auditionHostVoice`, `designHostVoice`, `cloneHostVoice`
 in `studio/hosts/actions.ts`) still have no per-user rate limit.
