@@ -18,6 +18,12 @@ recorded under **Checks run (cloud session, 2026-11-28)** below.
 
 #### Checks run (cloud session, 2026-11-28)
 
+**Merge state:** #177 was squash-merged as `22056cd` at its `e8aa0ba` content,
+before the browser fixes below were pushed. Those fixes, the new acceptance
+spec and this record arrive in a follow-up PR from branch
+`claude/awesome-hawking-1qqb0e`, whose tree is identical to the tested `3b217b4`
+plus this document.
+
 No live LLM, TTS or research provider was called anywhere below. Fixtures and
 stubs are not live-provider validation.
 
