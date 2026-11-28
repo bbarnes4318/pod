@@ -11,48 +11,106 @@ every milestone. Continue from here; do not restart the design.
 
 **This section is the only current status.** Everything below the "Historical"
 marker describes a branch or PR at the time it was written; where it says
-"open", "draft" or "not merged", that was then. All of #160–#177 are merged.
+"open", "draft" or "not merged", that was then. All of #160–#178 are merged.
 
 ### Authoritative acceptance matrix
 
-Base: `main` @ `22056cd` (#177). Branch `studio/final-acceptance` adds Part 6
-(below). Verified commit for the checks in this table: the head of that branch.
+Base: `main` @ `73e4195` (#178), merged into branch `studio/final-acceptance`
+(Part 6, draft PR #179) as `143fa95`. #178 landed on `main` after this branch
+was cut from `22056cd`; it already fixed the Playwright reds listed further down.
 
 Legend — **Impl** = code exists · **Unit** = tsx unit/source checks ran and
 passed · **DB** = ran against real PostgreSQL · **Browser** = Playwright ran ·
 **Live** = real model/voice provider called. "—" means not run.
+Browser runs use deterministic fixtures and E2E stubs; **no live LLM, TTS or
+research provider was called anywhere in this table.**
 
 | Capability | Impl | Unit | DB | Browser | Live |
 | --- | --- | --- | --- | --- | --- |
-| Release integrity (immutable audio, script lock, publish gate) | yes | 54/54 | 19/19 (cloud, on #171 branch, before #173–#177) | 21 passed (cloud, same branch) | — |
-| AI Executive Producer (draft, per-section, deterministic fallback, saved with episode) | yes | pass | — | — | — |
-| Chemistry audition (write, voice, recover failed lines, cast onto show) | yes | 28/28 | — | — | — |
-| Scene-aware audio workspace (waveform, measurements per render, render history, stale lines) | yes | 14/14 | — | — | — |
-| Paid-call protection (Part 6: fail closed, owned locks, every paid action metered) | yes | 27/27 | — | — | — |
-| Analytics aggregated in the database (Part 6) | yes | tsc only | — | — | — |
+| Release integrity (immutable audio, script lock, publish gate) | yes | 54/54 | CI `integration-release-integrity` PASS | `release-integrity.spec` pass (in full runs) | — |
+| AI Executive Producer (draft, per-section, deterministic fallback, saved with episode) | yes | pass | via Playwright (real Postgres) | `executive-producer.spec` 3/3 + `studio-acceptance` brief 2/2 | — |
+| Chemistry audition (write, voice, recover failed lines, cast onto show) | yes | 28/28 | via Playwright (cast written and read back) | `chemistry-audition.spec` 4/4 (writer and voices stubbed) | — |
+| Scene-aware audio workspace (waveform, measurements per render, render history, stale lines) | yes | 14/14 | via Playwright | `audio-workspace.spec` 3/3 + `studio-acceptance` mix 4/4 | — |
+| Paid-call protection (Part 6: fail closed, owned locks, every paid action metered) | yes | 27/27 (`resource-protection`, also in CI) | — (Redis behaviour unit-tested with fakes) | exercised by every paid action above (in-process store) | — |
+| Analytics aggregated in the database (Part 6) | yes | tsc only | **no analytics DB test exists** | analytics page renders (screenshots, a11y) | — |
 | Audio library server-side pagination | **no** (client filtering, 40-row reveal) | — | — | — | — |
 | Quick Start sound/team recommendations, distinct creation modes, mobile pass | **no** | — | — | — | — |
 | Research / Rundown tied to the approved brief | partial (brief shown on episode; Rundown does not yet render it) | — | — | — | — |
 
-Full CI (`fast` / `full`), migration from empty, migration adoption, production
-build, Docker build, web + worker boot, health/readiness, all Playwright suites,
-accessibility in both themes, screenshots at five widths, and fixture
-end-to-end runs: **none were run on `main` after #173–#177.** The last full CI
-was before them (`44 passed, 2 failed`, cloud session, `386650f`). Standing rule
-1 forbids running them on the owner's machine; they need the server or a cloud
-session.
+### Checks run (cloud session, 2026-11-28, Part 6 acceptance)
 
-Known red, not yet fixed (from the last cloud runs, before #177):
-`script-queue-tracking` 1 failure, `business-engine` 1 failure,
-`testHonestControls` D-04 ×2, Playwright `studio-chrome` "first interactive
-control within 160px" ×3 widths and `sound-branding` "Test 51", plus 5 flaky
-tests in those two suites (the "440 passed, 8 failed" run).
+Node 20.20.2, Docker 29 (Postgres 16 / Redis 7 pulled via `mirror.gcr.io`;
+Docker Hub rate-limited), image built with `CI_BUILD_CA_BUNDLE` for the
+session's proxy. Playwright 1.61.1 against the container's Chromium build
+(linked as build 1228 outside the repository). A Redis 7 container was running
+on `localhost:6379` for the Playwright dev server.
+
+| What | Commit | Result line |
+| --- | --- | --- |
+| `bash scripts/ci/run.sh full` (incl. `resource-protection`, migrate-from-empty, all integration suites, production build, Docker image built and booted) | `143fa95` | `full: PASS  50 passed, 0 failed, 0 blocked` (exit 0) |
+| `bash scripts/ci/run.sh full`, final head | `086a191` | CI_FINAL |
+| Known reds via tsx directly: `testScriptQueueTracking`, `test:business-engine`, `test:honest-controls` (D-04), `test:resource-protection` | `143fa95` | `8 passed, 0 failed` · `96 passed, 0 failed` · `9 passed, 0 failed` · `27 passed, 0 failed` |
+| Playwright, every suite except screenshots, 3 widths — run 1 | `f1c718d` | `376 passed, 0 failed, 230 skipped` |
+| Playwright, same — run 2 | `f1c718d` | `376 passed, 0 failed, 230 skipped` |
+| Playwright, same — run 3, final head (after the layout fixes) | `086a191` | PW_FINAL |
+| Re-run after layout fixes: studio-rundown, studio-chrome, studio-acceptance, executive-producer, studio-a11y, show-format | `086a191` tree | `197 passed, 0 failed, 64 skipped` |
+| axe (`studio-a11y`: 17 routes × charcoal + light × 3 widths) | every run above | `102 passed, 0 failed` (no serious/critical violations) |
+| Screenshots, every Studio route at 1920/1440/1280/768/390 in charcoal **and** light, plus states (`docs/ux-audit/final-acceptance/`) | `086a191` tree | `202 passed, 13 skipped` (states that don't exist at a width); after fixes no capture wider than its viewport |
+
+Skips are desktop-only tests on the tablet/mobile projects (`test.skip` by
+project), not disabled tests. No test was skipped, weakened or deleted.
+
+**The known reds.** All were already green before any change here:
+`script-queue-tracking`, `business-engine`, `testHonestControls` D-04 pass
+(above), and the Playwright reds (`studio-chrome` "first interactive control
+within 160px" ×3, `sound-branding` "Test 51", the flaky tests) were fixed by
+#178 (product layout fixes and test-isolation restores) and pass in all three
+full runs here. No flaky test was seen in any run.
+
+**New Playwright specs (desktop project, deterministic):**
+- `executive-producer.spec.ts` — no brief without a goal; draft labels its
+  source ("Built from research on file, no AI model" — the harness pins every
+  model role to the stub, which is the real no-model product path); edit a
+  section, drop one, redraft one section alone while the others stay; brief
+  autosaves with the draft, survives a reload, can be removed; editing host
+  assignments keeps the same hosts in the same order.
+- `chemistry-audition.spec.ts` — write → read transcript and measurements →
+  voice as one scene → keep two takes; mixed engines voice line by line, two
+  armed failures recovered by "Voice the 2 missing lines" (only those lines
+  sent); a host without a real voice is refused by name; three hosts can't be
+  cast; a pair is cast onto a show (database read back).
+- `audio-workspace.spec.ts` — stale line (edited after recording) flagged on
+  the line and above the timeline; re-voicing a scene line names the scene and
+  its lines and is accepted by the server; a partly voiced episode can't be
+  re-voiced.
+
+**New E2E seam** (inert unless `E2E_TEST_MODE=1`, like the existing Fish and
+research seams): the audition writer and voices return deterministic output,
+and `POST /api/e2e/audition-voice-failures` arms failed lines for the next
+line-by-line voicing. Auth, ownership, shape checks, premium-voice rule,
+metering and locks all still run. The harness's dev server no longer inherits
+provider keys, base URLs or routing from the calling shell.
+
+**Defects found and fixed:**
+- Chemistry audition marked a stub-engine host as having a voice, then the
+  server refused to voice it. The UI now uses the server's rule.
+- Hosts at 768: topbar 3px wider than the screen; account menu off the edge,
+  title pushed out. Tablet band now shows New episode as "+" when the page has
+  its own actions.
+- Create at 1280: approach cards ~125px wide, text broke after every word. They
+  stack as rows when the chooser is under 520px (container query).
+
+**Not covered here:** fixture end-to-end Sports and Business production runs
+(the worker pipeline from script to mixed audio) were not run; live LLM/TTS
+acceptance still needs an authorised budget; bucket CORS for the waveform is
+unverified; no analytics database test exists (the `groupBy` rewrite is
+type-checked and renders, nothing asserts its numbers on real rows).
 
 ### Part 6 — final acceptance (branch `studio/final-acceptance`, from `main` @ `22056cd`)
 
-**Checks run: `tsc --noEmit` (clean) and tsx unit checks, on the owner's
-machine, no database, no Redis, no browser, no live provider.**
-CI: pending, to be run on the server.
+The "Checks run" column is what ran on the owner's machine (`tsc --noEmit`
+and tsx unit checks). CI full, Playwright and screenshots then ran in a cloud
+session: see **Checks run (cloud session, 2026-11-28, Part 6 acceptance)** above.
 
 | Area | What changed | Checks run |
 | --- | --- | --- |
@@ -91,11 +149,9 @@ unavailable" instead of running unmetered.
 
 ### What is still to do (in order), and where
 
-1. **Server / cloud session:** `bash scripts/ci/run.sh full`; fix the known
-   reds above; run every Playwright suite twice; write the Executive Producer,
-   Chemistry Audition and Audio Workspace specs (the E2E store above makes paid
-   actions deterministic there); screenshots at 1920/1440/1280/768/390 in both
-   themes; fixture end-to-end Sports and Business runs.
+1. ~~Server / cloud session: CI full, known reds, Playwright twice, new specs,
+   screenshots~~ — done 2026-11-28 (above). Still open from that item: fixture
+   end-to-end Sports and Business runs, and an analytics test on real rows.
 2. Audio library server-side pagination (move the filter in
    `AudioLibrary.tsx` into the server action and page there).
 3. P4 polish: Quick Start sound/team recommendations, Rundown showing the
