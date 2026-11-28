@@ -68,6 +68,9 @@ export const RundownDraftShape = {
         hosts: z.boolean(),
         targetTopicCount: z.boolean(),
         selectionPreferences: z.boolean(),
+        // Sound-design level chosen for THIS episode (else the show's is used).
+        // Optional so drafts saved before it keep parsing.
+        sound: z.boolean().optional(),
       })
       .default({ hosts: false, targetTopicCount: false, selectionPreferences: false }),
     activeStep: z.enum(RUNDOWN_STEPS).default("show"),
@@ -75,6 +78,9 @@ export const RundownDraftShape = {
     // objective they gave AI Producer / Guided. Editor state only: neither is
     // sent to episode creation. Optional so older drafts keep parsing.
     approach: z.enum(["producer", "guided", "manual"]).optional(),
+    // Whether the approach's own workspace (vs a Manual step) was on screen,
+    // so a reload returns to it. Optional so older drafts keep parsing.
+    view: z.enum(["steps", "approach"]).optional(),
     objective: z.string().max(500).nullable().optional(),
     // The AI Executive Producer brief being reviewed. Validated for real at
     // creation (readBrief); here it only has to survive a reload.

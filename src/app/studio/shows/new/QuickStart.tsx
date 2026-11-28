@@ -11,7 +11,8 @@ import { useRouter } from "next/navigation";
 import { createPodcast } from "@/app/app/podcasts/actions";
 import { WEEKDAYS, WEEKDAY_LABELS, SEGMENT_MAX, SEGMENT_MIN, type PodcastInput } from "@/app/app/podcasts/config";
 import PodcastWizard, { type WizardHost, type WizardTeam } from "@/app/app/podcasts/new/PodcastWizard";
-import { SELECTABLE_VERTICALS } from "@/lib/verticals";
+import { SELECTABLE_VERTICALS, teamLeagueIdsForVerticals } from "@/lib/verticals";
+import { PRODUCTION_STYLE_LABELS } from "@/lib/audio/soundDesignShared";
 import { SCRIPT_STYLES, TONES, type QuickStartProposal, type ReasonKey } from "@/lib/shows/quickStart";
 import type { ShowBible } from "@/lib/shows/showForge";
 import BusinessSetupForm from "./business/BusinessSetupForm";
@@ -141,6 +142,8 @@ export default function QuickStart({ hosts, teams }: { hosts: WizardHost[]; team
   const flip = (list: string[], v: string, max?: number) =>
     list.includes(v) ? list.filter((x) => x !== v) : max && list.length >= max ? list : [...list, v];
   const why = (k: ReasonKey) => <Why text={r[k]} />;
+  const leagues = new Set(teamLeagueIdsForVerticals(input.verticals));
+  const teamChoices = proposal.teamOptions.filter((t) => leagues.has(t.leagueId));
 
   const blocker =
     !input.name.trim() ? "Give the show a name."
@@ -215,11 +218,30 @@ export default function QuickStart({ hosts, teams }: { hosts: WizardHost[]; team
         <legend className="fieldLabel">Sports worlds</legend>
         <div className="bizChips">
           {SELECTABLE_VERTICALS.map((v) => (
-            <Chip key={v} on={input.verticals.includes(v)} onClick={() => patch({ verticals: flip(input.verticals, v) })}>{v}</Chip>
+            <Chip key={v} on={input.verticals.includes(v)} onClick={() => {
+              // A followed team must stay inside the chosen sports worlds (the server refuses otherwise).
+              const verticals = flip(input.verticals, v);
+              const leagues = new Set(teamLeagueIdsForVerticals(verticals));
+              patch({ verticals, teams: input.teams.filter((id) => leagues.has(proposal.teamOptions.find((t) => t.id === id)?.leagueId ?? "")) });
+            }}>{v}</Chip>
           ))}
         </div>
         {why("verticals")}
       </fieldset>
+
+      {/* Only teams found in the league data for these sports worlds are offered. */}
+      {teamChoices.length > 0 && (
+        <fieldset className="bizFieldset qsBlock" data-testid="quick-start-teams">
+          <legend className="fieldLabel">Teams to follow</legend>
+          <div className="bizChips">
+            {teamChoices.map((t) => (
+              <Chip key={t.id} on={input.teams.includes(t.id)} onClick={() => patch({ teams: flip(input.teams, t.id) })}>{t.name}</Chip>
+            ))}
+          </div>
+          {why("teams")}
+          <p className="bizNote">Followed teams steer which stories each episode is built from. None selected means the whole league.</p>
+        </fieldset>
+      )}
 
       <fieldset className="bizFieldset qsBlock">
         <legend className="fieldLabel">Cast (one or two)</legend>
@@ -275,6 +297,24 @@ export default function QuickStart({ hosts, teams }: { hosts: WizardHost[]; team
         {why("cadence")}
         {why("segments")}
       </div>
+
+      {/* Only styles the sound library can actually produce are offered. */}
+      {proposal.soundStyles.length > 1 && (
+        <div className="qsBlock">
+          <label>
+            <span className="fieldLabel">Sound style</span>
+            <select
+              className="select"
+              data-testid="quick-start-sound"
+              value={input.productionStyle ?? ""}
+              onChange={(e) => patch({ productionStyle: e.target.value as PodcastInput["productionStyle"] })}
+            >
+              {proposal.soundStyles.map((s) => <option key={s} value={s}>{PRODUCTION_STYLE_LABELS[s]}</option>)}
+            </select>
+          </label>
+          {why("sound")}
+        </div>
+      )}
 
       <div className="qsBlock">
         <span className="fieldLabel">Recurring segments</span>

@@ -8,6 +8,7 @@
 import React, { useRef, useState } from "react";
 import type { StudioTopicVM } from "@/lib/services/studioTopicPool";
 import type { RundownEstimate } from "@/lib/services/episodeEstimate";
+import type { BriefRundownGuide } from "@/lib/studio/executiveBrief";
 
 export interface RundownTrayProps {
   items: StudioTopicVM[]; // in rundown order
@@ -20,10 +21,14 @@ export interface RundownTrayProps {
   onReorder: (from: number, to: number) => void;
   onRemove: (id: string) => void;
   onSetLead: (id: string) => void;
+  /** The approved brief laid over THESE items (briefRundownGuide(brief, items ids)).
+   *  Absent/null = no brief, nothing extra shown. */
+  briefGuide?: BriefRundownGuide | null;
+  hostName?: (id: string) => string;
 }
 
 export default function RundownTray({
-  items, leadTopicId, maxTopics, mode, targetTopicCount, estimate, podcastScoped, onReorder, onRemove, onSetLead,
+  items, leadTopicId, maxTopics, mode, targetTopicCount, estimate, podcastScoped, onReorder, onRemove, onSetLead, briefGuide, hostName,
 }: RundownTrayProps) {
   const dragFrom = useRef<number | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -38,6 +43,17 @@ export default function RundownTray({
           {items.length}/{maxTopics} selected{mode !== "manual" && autoSlots > 0 && ` · ${autoSlots} auto slot${autoSlots === 1 ? "" : "s"}`}
         </span>
       </div>
+
+      {briefGuide && briefGuide.hosts.length > 0 && (
+        <ul className="briefHosts" data-testid="tray-brief-hosts" aria-label="Host positions from your brief">
+          {briefGuide.hosts.map((h) => (
+            <li key={h.hostId}><strong>{hostName?.(h.hostId) ?? "A host"}</strong>{h.role ? ` (${h.role})` : ""}: {h.perspective}</li>
+          ))}
+        </ul>
+      )}
+      {briefGuide?.outOfOrder && (
+        <p className="stageHint" role="note" data-testid="tray-brief-order">This order differs from your brief&apos;s segment plan, so the episode will build in this order instead.</p>
+      )}
 
       {items.length === 0 ? (
         <div className="emptyNote">
@@ -66,6 +82,12 @@ export default function RundownTray({
                       <span className="epTitle" style={{ fontSize: "0.9rem" }}>{t.title}</span>
                       <span aria-hidden="true" style={{ color: "var(--text-muted)" }}>{expanded ? "▾" : "▸"}</span>
                     </div>
+                    {briefGuide?.placed[i] && (
+                      <span className="briefNote" data-testid={`tray-brief-${t.id}`}>
+                        <span className="briefTag">Part {briefGuide.placed[i]!.part} of {briefGuide.placed[i]!.of}</span>{" "}
+                        <strong>{briefGuide.placed[i]!.title}:</strong> {briefGuide.placed[i]!.goal}
+                      </span>
+                    )}
                     <div className="epMeta" style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap", marginTop: "0.2rem" }}>
                       <span className="chip">{t.sport}</span>
                       {t.readiness !== "ready" && <span className="chip" style={{ color: "var(--warning-color, #b45309)" }}>⚠ {t.readiness.replace("_", " ")}</span>}
@@ -109,6 +131,12 @@ export default function RundownTray({
             );
           })}
         </ol>
+      )}
+
+      {briefGuide && briefGuide.unplaced.length > 0 && items.length > 0 && (
+        <p className="stageHint" role="note" data-testid="tray-brief-unplaced">
+          Not on any story in this rundown yet: {briefGuide.unplaced.map((u) => u.title).join(", ")}.
+        </p>
       )}
 
       <div className="briefMeta" style={{ marginTop: "0.8rem", display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>

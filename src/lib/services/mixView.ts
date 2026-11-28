@@ -8,7 +8,7 @@ import { measuredFromJobOutput, type MixMeasuredVM } from "@/lib/audio/measuredQ
 
 export type { MixMeasuredVM };
 import { parseEpisodeSoundDesign } from "@/lib/audio/soundDesignShared";
-import { jobOutputFile, layoutLines } from "@/lib/audio/mixLayout";
+import { applyMasterOffsets, jobOutputFile, layoutLines } from "@/lib/audio/mixLayout";
 
 
 export interface MixLineVM {
@@ -242,6 +242,16 @@ export async function getEpisodeMixVM(episodeId: string): Promise<MixVM> {
     for (const l of logs) { const f = jobOutputFile(l.output); if (f && !byFile.has(f)) byFile.set(f, l); }
     const forFile = (f: string | null) => (f ? byFile.get(f) ?? null : null);
     const match = forFile(episode.audioUrl);
+    // Navigate by where the CURRENT master really has each line (intro, break
+    // room, inserted clips included) when the stitcher recorded it.
+    const mo = match?.output as any;
+    if (applyMasterOffsets(base.segments, mo?.lineStarts ?? mo?.stitch?.lineStarts)) {
+      const lines = base.segments.flatMap((s) => s.lines);
+      for (const sc of base.scenes) sc.startMs = lines.find((l) => l.sceneIndex === sc.sceneIndex)?.startMs ?? sc.startMs;
+      const lastL = lines[lines.length - 1];
+      base.totalMs = Math.max(base.totalMs, lastL ? lastL.startMs + lastL.durationMs : 1, (base.durationSeconds ?? 0) * 1000);
+      for (const l of lines) startByLine.set(l.lineIndex, l.startMs);
+    }
     base.measured = match ? measuredFromJobOutput(match.output, match.createdAt) : null;
     base.renders = renders.map((r) => {
       const j = forFile(r.outputAudioUrl);

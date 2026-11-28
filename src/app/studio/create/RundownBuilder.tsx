@@ -7,7 +7,7 @@
 // SHARED createEpisodeDraft via createStudioEpisode. Durable cross-session
 // resume (autosaved StudioDraft). The backend's finalOrder is the source of truth.
 
-import { readBrief, type ExecutiveBrief } from "@/lib/studio/executiveBrief";
+import { readBrief, briefRundownGuide, type ExecutiveBrief } from "@/lib/studio/executiveBrief";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import StudioPageHeader from "../StudioPageHeader";
@@ -26,6 +26,7 @@ import { MAX_HOSTS } from "@/lib/episodeLimits";
 // Shared rundown core — the SAME picker/tray Admin uses (src/components/rundown).
 import TopicRundownPicker from "@/components/rundown/TopicRundownPicker";
 import RundownTray from "@/components/rundown/RundownTray";
+import BriefGoalBanner from "@/components/rundown/BriefGuide";
 import QualityTierPicker from "../QualityTierPicker";
 import { DEFAULT_QUALITY_TIER, tierInfo, type QualityTier } from "@/lib/providers/llm/qualityTiers";
 import { ApproachChooser, ProducerPanel, GuidedPanel, BusinessHandoff, APPROACHES, type Approach, type BusinessShowEntry, type RundownHandle } from "./ApproachPanels";
@@ -96,7 +97,12 @@ export default function RundownBuilder({
   const [hostIds, setHostIds] = useState<string[]>(d?.hostIds?.length ? d.hostIds : hosts.slice(0, 2).map((h) => h.id));
   const [ttsProvider, setTtsProvider] = useState<string>(d?.ttsProvider ?? "");
   const [voicePicks, setVoicePicks] = useState<Record<string, string>>(() => voicePicksFromOverrides(d?.ttsVoiceOverrides));
-  const [productionStyle, setProductionStyle] = useState<string>(d?.productionStyle ?? "light");
+  // Sound follows the show (like hosts) until the creator picks one for THIS
+  // episode; only then is it sent as an override. A show with no saved style
+  // and a standalone episode start on "light".
+  const [productionStyle, setProductionStyleRaw] = useState<string>(d?.productionStyle ?? activePodcast?.productionStyle ?? "light");
+  const [soundDirty, setSoundDirty] = useState<boolean>(d?.overrides?.sound ?? false);
+  const setProductionStyle = (s: string) => { setProductionStyleRaw(s); setSoundDirty(true); };
   const [sfxDensity, setSfxDensity] = useState<string>(d?.sfxDensity ?? "medium");
   // Which models write THIS episode. Starts null — "not chosen" — rather than
   // pre-selecting a default, so a user who never touches it inherits the show's
@@ -112,7 +118,8 @@ export default function RundownBuilder({
   // AI Producer. `view` says whether the approach's own workspace or one of the
   // five Manual steps is on screen; the rail always opens a Manual step.
   const [approach, setApproach] = useState<Approach>(d?.approach ?? (d || seedTopic ? "manual" : "producer"));
-  const [view, setView] = useState<"steps" | "approach">("steps");
+  // Restored from the draft so a reload lands back in the workspace you left.
+  const [view, setView] = useState<"steps" | "approach">(d?.view === "approach" && d?.approach && d.approach !== "manual" ? "approach" : "steps");
   const [objective, setObjective] = useState<string>(d?.objective ?? "");
   // The AI Executive Producer brief: autosaved with the draft, sent with Create.
   const [brief, setBrief] = useState<ExecutiveBrief | null>(() => readBrief(d?.brief));
@@ -156,12 +163,12 @@ export default function RundownBuilder({
       productionStyle: (productionStyle || null) as RundownDraftState["productionStyle"], sfxDensity: (sfxDensity || null) as RundownDraftState["sfxDensity"], title: title || null, description: description || null,
       verticals: verticals.length ? verticals : undefined, leagueIds: leagueIds.length ? leagueIds : undefined,
       teams: teams.length ? teams : undefined, sport: sport || null, minDebateScore, activeStep: step,
-      approach, objective: objective || null, brief: brief ?? null,
+      approach, view, objective: objective || null, brief: brief ?? null,
       // Persist WHY each value holds what it holds, so a reload can still tell an
       // inherited value from a deliberate override.
-      overrides: { hosts: hostSelectionDirty, targetTopicCount: targetCountDirty, selectionPreferences: prefsDirty },
+      overrides: { hosts: hostSelectionDirty, targetTopicCount: targetCountDirty, selectionPreferences: prefsDirty, sound: soundDirty },
     }),
-    [mode, selectedIds, leadTopicId, targetTopicCount, podcastId, formatId, hostIds, ttsProvider, voicePicks, productionStyle, sfxDensity, title, description, verticals, leagueIds, teams, sport, minDebateScore, step, hostSelectionDirty, targetCountDirty, prefsDirty, approach, objective, brief]
+    [mode, selectedIds, leadTopicId, targetTopicCount, podcastId, formatId, hostIds, ttsProvider, voicePicks, productionStyle, sfxDensity, title, description, verticals, leagueIds, teams, sport, minDebateScore, step, hostSelectionDirty, targetCountDirty, prefsDirty, soundDirty, approach, view, objective, brief]
   );
 
   // ---- Autosave (debounced, cross-session resume) ----
@@ -285,6 +292,9 @@ export default function RundownBuilder({
     if (targetCountDirty) kept.push("target count");
     else { setTargetTopicCount(pod?.segmentCount ? Math.min(maxTopics, Math.max(1, pod.segmentCount)) : 3); if (pod) applied.push("target count"); }
 
+    if (soundDirty) kept.push("sound");
+    else { setProductionStyleRaw(pod?.productionStyle ?? "light"); if (pod?.productionStyle) applied.push("sound"); }
+
     if (prefsDirty) kept.push("verticals/teams");
     else {
       setVerticals(pod?.verticals ?? []);
@@ -322,6 +332,11 @@ export default function RundownBuilder({
     () => selectedIds.map((id) => byId.get(id)).filter((t): t is StudioTopicVM => !!t),
     [selectedIds, byId]
   );
+
+  // The approved brief laid over the rundown as it stands (null = no brief).
+  const trayItems = useMemo(() => (mode === "automatic" ? [] : orderedSelected), [mode, orderedSelected]);
+  const briefGuide = useMemo(() => briefRundownGuide(brief, trayItems.map((t) => t.id)), [brief, trayItems]);
+  const hostName = useCallback((id: string) => hosts.find((h) => h.id === id)?.name ?? "A host not on this episode", [hosts]);
 
   const toggleTopic = (id: string) => {
     setSelectedIds((prev) => {
@@ -417,7 +432,8 @@ export default function RundownBuilder({
         format: podcastId ? undefined : formatId,
         ttsProvider: ttsProvider || undefined,
         ttsVoiceOverrides: buildVoiceOverrides(voicePicks, ttsProvider),
-        productionStyle,
+        // A show episode inherits the show's sound unless it was changed here.
+        productionStyle: podcastId && !soundDirty && activePodcast?.productionStyle ? undefined : productionStyle,
         sfxDensity,
         // Omitted when unchosen so the server falls back to podcast -> default
         // rather than receiving a value the user never picked.
@@ -650,6 +666,7 @@ export default function RundownBuilder({
         <div>
           {/* Mode lives WITH the topics it governs. It used to sit on step one,
               where it decided the behaviour of a screen you had not reached. */}
+          <BriefGoalBanner guide={briefGuide} onOpen={() => { setApproach("producer"); setView("approach"); }} />
           <p className="stageHint mb-2">
             Picking by hand.{" "}
             <button type="button" className="advLink" data-testid="open-producer" onClick={() => { setApproach("producer"); setView("approach"); }}>Have the studio propose the whole episode</button>
@@ -715,7 +732,7 @@ export default function RundownBuilder({
           <div className="rundownTwoCol">
             <div>
               {loadingTopics ? <TopicPickerSkeleton /> : (
-                <TopicRundownPicker topics={topics} selectedIds={selectedIds} onToggle={toggleTopic} selectionDisabled={mode === "automatic"} podcastScoped={podcastScoped} announce={announce} dense pageSize={12} />
+                <TopicRundownPicker topics={topics} selectedIds={selectedIds} onToggle={toggleTopic} selectionDisabled={mode === "automatic"} podcastScoped={podcastScoped} announce={announce} dense pageSize={12} briefNotes={briefGuide?.evidence} />
               )}
             </div>
             <div className="rundownTrayCol">
@@ -726,7 +743,7 @@ export default function RundownBuilder({
                   {selectedIds.length} pick{selectedIds.length === 1 ? "" : "s"} kept for Manual/Hybrid — Automatic ignores them.
                 </p>
               )}
-              <RundownTray items={mode === "automatic" ? [] : orderedSelected} leadTopicId={leadTopicId} maxTopics={maxTopics} mode={mode} targetTopicCount={targetTopicCount} estimate={estimate} podcastScoped={podcastScoped} onReorder={reorder} onRemove={removeTopic} onSetLead={setLead} />
+              <RundownTray items={trayItems} briefGuide={briefGuide} hostName={hostName} leadTopicId={leadTopicId} maxTopics={maxTopics} mode={mode} targetTopicCount={targetTopicCount} estimate={estimate} podcastScoped={podcastScoped} onReorder={reorder} onRemove={removeTopic} onSetLead={setLead} />
             </div>
           </div>
         </div>

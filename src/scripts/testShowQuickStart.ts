@@ -3,7 +3,9 @@
 // Run: npx tsx src/scripts/testShowQuickStart.ts
 
 import assert from "node:assert";
-import { normalizeQuickStartProposal, validateQuickStartShape, buildQuickStartPrompt } from "../lib/shows/quickStart";
+import { readFileSync } from "node:fs";
+import { normalizeQuickStartProposal, validateQuickStartShape, buildQuickStartPrompt, availableSoundStyles, defaultSoundStyle, matchTeams } from "../lib/shows/quickStart";
+import { inheritShowSoundDesign } from "../lib/audio/soundDesignShared";
 import { showForgeStateSchema, SHOW_TEMPLATES } from "../lib/shows/showForge";
 import { PODCAST_GOALS } from "../lib/business/profileSchema";
 
@@ -90,4 +92,75 @@ assert.ok(validateQuickStartShape(null));
 const p = buildQuickStartPrompt({ description: "x", hosts, allowBusiness: false });
 assert.ok(p.prompt.includes('id "h1"') && p.systemPrompt.includes('only "sports" is available'));
 
-console.log("Show Quick Start proposal mapping (fake LLM reply): 6 passed, 0 failed");
+// 7. Sound style: only what the library can voice is offered, and an
+//    unavailable pick is replaced and named. A missing pick is the default.
+assert.deepEqual(availableSoundStyles(null), ["clean"]);
+assert.deepEqual(availableSoundStyles({ stingers: [] }), ["clean"]);
+assert.deepEqual(availableSoundStyles({ intro: {}, stingers: [] }), ["clean", "light"]); // no bed -> no full
+assert.deepEqual(availableSoundStyles({ intro: {}, bed: {}, stingers: [{}] }), ["clean", "light", "full"]);
+assert.deepEqual(availableSoundStyles({ bed: {} }), ["clean"]); // a bed alone is not light
+assert.equal(defaultSoundStyle(["clean", "light", "full"]), "full");
+assert.equal(defaultSoundStyle(["clean", "light"]), "light");
+const sportsReply = { kind: "sports", name: "Fourth and Wrong", templateId: "fan_court", tone: "smart_funny", scriptStyle: "sports-radio", cadence: "one_time", verticals: ["NFL"], segmentCount: 2, hostIds: ["h1"] };
+const noFull = normalizeQuickStartProposal({ ...sportsReply, soundStyle: "full" }, { ...ctx, soundStyles: ["clean", "light"] });
+if (noFull.kind !== "sports") throw new Error("expected sports");
+assert.equal(noFull.input.productionStyle, "light");
+assert.deepEqual(noFull.soundStyles, ["clean", "light"]);
+assert.ok(noFull.flags.some((f) => f.includes("can't be produced")), "unavailable sound style is flagged");
+const lightPick = normalizeQuickStartProposal({ ...sportsReply, soundStyle: "light" }, { ...ctx, soundStyles: ["clean", "light", "full"] });
+if (lightPick.kind !== "sports") throw new Error("expected sports");
+assert.equal(lightPick.input.productionStyle, "light");
+assert.ok(!lightPick.flags.some((f) => f.includes("Sound style")));
+const silent = normalizeQuickStartProposal(sportsReply, ctx); // no library info, no pick
+if (silent.kind !== "sports") throw new Error("expected sports");
+assert.equal(silent.input.productionStyle, "clean");
+assert.ok(!silent.flags.some((f) => f.includes("Sound style")), "no pick = default, not a flag");
+assert.ok(buildQuickStartPrompt({ description: "x", hosts, allowBusiness: false, soundStyles: ["clean"] }).systemPrompt.includes("- clean:"));
+assert.ok(!buildQuickStartPrompt({ description: "x", hosts, allowBusiness: false, soundStyles: ["clean"] }).systemPrompt.includes("- full:"), "unavailable styles are not offered to the model");
+
+// 8. Teams: only real teams in the chosen sports worlds become Team ids.
+const teams = [
+  { id: "seed:nfl:kc", leagueId: "NFL", name: "Chiefs" },
+  { id: "seed:nfl:buf", leagueId: "NFL", name: "Bills" },
+  { id: "seed:nba:lal", leagueId: "NBA", name: "Lakers" },
+];
+assert.deepEqual(matchTeams(["Kansas City Chiefs", "bills", "Chiefs"], teams, ["NFL"]), { ids: ["seed:nfl:kc", "seed:nfl:buf"], unmatched: [] });
+assert.deepEqual(matchTeams(["Los Angeles Lakers"], teams, ["NFL"]).ids, [], "a team outside the chosen sports worlds is not followed");
+assert.deepEqual(matchTeams(["Springfield Isotopes"], teams, ["NFL"]).unmatched, ["Springfield Isotopes"]);
+const withTeams = normalizeQuickStartProposal({ ...sportsReply, teams: ["Kansas City Chiefs", "Los Angeles Lakers", "Gotham Rogues"] }, { ...ctx, teams });
+if (withTeams.kind !== "sports") throw new Error("expected sports");
+assert.deepEqual(withTeams.input.teams, ["seed:nfl:kc"]);
+assert.deepEqual(withTeams.teamOptions.map((t) => t.id), ["seed:nfl:kc"], "only applicable teams are offered");
+assert.ok(withTeams.flags.some((f) => f.includes("Gotham Rogues") && f.includes("Los Angeles Lakers")), "dropped teams are named");
+const noLeague = normalizeQuickStartProposal({ ...sportsReply, verticals: ["Poker"], teams: ["Kansas City Chiefs"] }, { ...ctx, teams });
+if (noLeague.kind !== "sports") throw new Error("expected sports");
+assert.deepEqual(noLeague.input.teams, [], "a team-less sports world follows no team");
+// Business never carries team or sound suggestions.
+const bizTeams = normalizeQuickStartProposal({ kind: "business", name: "Carrier Talk", teams: ["Kansas City Chiefs"], soundStyle: "full" }, { ...bizCtx, teams, soundStyles: ["clean", "light", "full"] });
+assert.equal(bizTeams.kind, "business");
+assert.ok(!("teamOptions" in bizTeams) && !("soundStyles" in bizTeams) && !JSON.stringify(bizTeams).includes("seed:nfl"), "business proposal has no teams or sound");
+
+// 9. Inheritance: the show's style reaches an episode that set none; the episode's own choice wins.
+assert.deepEqual(inheritShowSoundDesign(undefined, { productionStyle: "light", sfxDensity: "hype" }), { style: "light", sfxDensity: "hype" });
+assert.deepEqual(inheritShowSoundDesign({ style: "clean" }, { productionStyle: "full", sfxDensity: "subtle" }), { style: "clean", sfxDensity: "subtle" });
+assert.equal(inheritShowSoundDesign(undefined, { productionStyle: "loud" }), undefined);
+assert.equal(inheritShowSoundDesign(undefined, null), undefined);
+
+// 10. Source checks: persistence and the production path (no database here).
+const src = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
+const actions = src("app/app/podcasts/actions.ts");
+assert.ok(/\.\.\.\(v\.productionStyle \? \{ productionStyle: v\.productionStyle \} : \{\}\)/.test(actions), "createPodcast/updatePodcast write the chosen style");
+assert.ok(!/productionStyle: "full",\s*sfxDensity: "subtle",\s*\},/.test(actions), "an update no longer resets the style to full");
+assert.ok((actions.match(/productionStyle: "full", sfxDensity: "subtle", \.\.\.rows\.production/g) ?? []).length === 2, "defaults apply only when creating the row");
+assert.ok(/isProductionStyle\(input\.productionStyle\)/.test(actions), "an invalid style is refused server-side");
+const creation = src("lib/services/episodeCreation.ts");
+assert.ok(/inheritShowSoundDesign\(settings\.soundDesign, podcast\.productionConfig\)/.test(creation), "createEpisodeDraft applies the show's sound");
+const builder = src("app/studio/create/RundownBuilder.tsx");
+assert.ok(/productionStyle: podcastId && !soundDirty && activePodcast\?\.productionStyle \? undefined : productionStyle/.test(builder), "the Create flow inherits the show's sound unless changed for the episode");
+const qs = src("app/studio/shows/new/QuickStart.tsx");
+assert.ok(/proposal\.soundStyles\.length > 1/.test(qs) && /teamChoices\.length > 0/.test(qs), "Quick Start hides sound/team choices that cannot apply");
+assert.ok(/await createPodcast\(input\)/.test(qs), "accepting creates through the same createPodcast action");
+const show = src("app/studio/shows/[id]/page.tsx");
+assert.ok(/data-testid="show-sound-style"/.test(show) && /data-testid="show-teams"/.test(show), "the show page shows the saved style and teams");
+
+console.log("Show Quick Start proposal mapping (fake LLM reply): 10 passed, 0 failed");

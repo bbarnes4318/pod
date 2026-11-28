@@ -95,3 +95,14 @@ export function takeAuditionVoiceFailures(): Set<number> {
   ga.__podE2EAuditionFailLines = [];
   return s;
 }
+
+/**
+ * Stub the AI QUICK START model reply in E2E only. The recommendation is an
+ * LLM call the harness must never make. Everything on our side still runs for
+ * real: auth, the plan gate, host loading, the team and sound-library lookups,
+ * the paid-call meter and lock, and normalisation of the reply. Inert in
+ * production: every call re-checks E2E_TEST_MODE.
+ */
+export function shouldStubQuickStart(): boolean {
+  return e2eEnabled();
+}

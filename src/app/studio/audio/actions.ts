@@ -8,7 +8,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { currentUser } from "@/lib/currentUser";
 import {
-  listAccessibleAudioAssets,
+  visibleAssetWhere,
   toSafeAudioAssetDto,
   archiveAudioAsset,
   restoreAudioAsset,
@@ -17,6 +17,8 @@ import {
   type SafeAudioAssetDto,
 } from "@/lib/services/audioAssetAccess";
 import { uploadAudioAsset as uploadService } from "@/lib/services/audioAssetUpload";
+import { queryAudioLibrary, type AudioLibraryPage } from "@/lib/services/audioLibraryQuery";
+import { parseLibraryParams } from "@/lib/audio/libraryParams";
 
 async function actor(): Promise<AudioAssetActor | null> {
   const user = await currentUser();
@@ -39,33 +41,41 @@ export interface AssetMetaDto {
 export interface MyAudioLibrary {
   success: boolean;
   error?: string;
+  /** ONE page of assets, already filtered + sorted on the server. */
   assets?: SafeAudioAssetDto[];
-  /** Podcasts this user owns (for scope selection + filters). */
+  /** Podcasts this user owns (for scope selection + the show filter). */
   podcasts?: Array<{ id: string; name: string }>;
-  usage?: Record<string, number>; // assetId -> this owner's usage count
+  usage?: Record<string, number>; // assetId -> this owner's usage count (page rows)
   /** assetId -> stored creative metadata, for the same rows as `assets`. */
   meta?: Record<string, AssetMetaDto>;
+  /** Totals, per-type counts, filter options and the clamped page. */
+  paging?: Omit<AudioLibraryPage, "items">;
 }
 
-export async function fetchMyAudioLibrary(): Promise<MyAudioLibrary> {
+/** `searchParams` are view params only (filters, sort, page). The owner is
+ *  always the session user — an ownerId in the params is ignored. */
+export async function fetchMyAudioLibrary(searchParams: Record<string, string | string[] | undefined> = {}): Promise<MyAudioLibrary> {
   const a = await actor();
-  if (!a) return { success: false, error: "Sign in to manage your audio library." };
+  if (!a || a.kind !== "user") return { success: false, error: "Sign in to manage your audio library." };
   try {
-    const [assets, podcasts] = await Promise.all([
-      listAccessibleAudioAssets(db, a, { includeArchived: true }),
-      db.podcast.findMany({ where: { ownerId: (a as { userId: string }).userId }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
+    const [result, podcasts] = await Promise.all([
+      queryAudioLibrary(db, a.userId, parseLibraryParams(searchParams)),
+      db.podcast.findMany({ where: { ownerId: a.userId }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
     ]);
-    // Usage scoped to THIS owner only — never platform-wide private usage.
-    const usageRows = await db.soundCueUsage.groupBy({
-      by: ["assetId"],
-      where: { ownerId: (a as { userId: string }).userId },
-      _count: { assetId: true },
-    });
+    const { items, ...paging } = result;
+    // Load the page rows through the canonical visibility rule as well, and
+    // keep the server's order.
+    const found = items.length
+      ? await db.audioAsset.findMany({ where: { AND: [{ id: { in: items.map((i) => i.id) } }, visibleAssetWhere(a)] } })
+      : [];
+    const byId = new Map(found.map((row) => [row.id, row]));
+    const assets = items.flatMap((i) => byId.get(i.id) ?? []);
     return {
       success: true,
       assets: assets.map(toSafeAudioAssetDto),
       podcasts,
-      usage: Object.fromEntries(usageRows.map((u) => [u.assetId, u._count.assetId])),
+      usage: Object.fromEntries(items.map((i) => [i.id, i.used])),
+      paging,
       // Same rows the access service already returned for this actor, so this
       // exposes no asset the DTO list does not. Storage keys and URLs stay out.
       meta: Object.fromEntries(assets.map((row) => {

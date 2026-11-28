@@ -66,6 +66,9 @@ export async function dispatchTtsGeneration(data: TtsSegmentJobData) {
     forceRegenerate: data.forceRegenerate,
     providerOverride: data.providerOverride,
     voiceOverrides: data.voiceOverrides,
+    // Without this a failed scene threw out of the first pass, so this loop
+    // never ran: the stage was logged failed and BullMQ re-ran the whole job.
+    returnIncomplete: true,
   });
 
   while (!sceneGenerationIsComplete(summary) && qaAttempt < maxAttempts) {
@@ -81,6 +84,7 @@ export async function dispatchTtsGeneration(data: TtsSegmentJobData) {
       forceRegenerate: false,
       providerOverride: data.providerOverride,
       voiceOverrides: data.voiceOverrides,
+      returnIncomplete: true,
     });
   }
 

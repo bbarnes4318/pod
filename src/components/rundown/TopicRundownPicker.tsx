@@ -79,6 +79,9 @@ export interface TopicRundownPickerProps {
    * unpaged list is also an unpaged tab order.
    */
   pageSize?: number;
+  /** The approved production brief's note per topic id ("" = cited without a
+   *  note). Shown on that topic's card. Absent = no brief, nothing shown. */
+  briefNotes?: Record<string, string>;
 }
 
 export default function TopicRundownPicker({
@@ -92,6 +95,7 @@ export default function TopicRundownPicker({
   pendingActionIds,
   dense,
   pageSize,
+  briefNotes,
 }: TopicRundownPickerProps) {
   const [query, setQuery] = useState("");
   const [sport, setSport] = useState("");
@@ -240,6 +244,11 @@ export default function TopicRundownPicker({
                       <div style={{ fontSize: "0.82rem", color: "var(--text-secondary)", marginTop: "0.25rem", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
                         {t.summary}
                       </div>
+                    )}
+                    {briefNotes && t.id in briefNotes && (
+                      <p className="briefNote" data-testid={`brief-evidence-${t.id}`}>
+                        <span className="briefTag">In your brief</span> {briefNotes[t.id] || "Named as evidence to use."}
+                      </p>
                     )}
                     {/* Blocking reason — the precise one from the shared contract,
                         never a generic "Unavailable". */}

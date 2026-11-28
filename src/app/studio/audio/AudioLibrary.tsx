@@ -2,6 +2,11 @@
 
 // Audio library: browse, filter, sort, preview and manage sound assets.
 //
+// Filtering, sorting and paging happen on the SERVER
+// (src/lib/services/audioLibraryQuery.ts). The URL holds the view — tab,
+// filters, sort and page — so it survives a reload and can be shared; this
+// component renders one page and rewrites the URL.
+//
 // Previews play in the Studio player through the AUTHORIZED
 // /api/audio-assets/<id>/preview route — never a storage URL. Every rule
 // (who sees what, who may archive) is server-side; this surface presents it.
@@ -11,63 +16,21 @@
 // from two stored places, and the row says which: the reviewed cue metadata
 // (verified or suggested), or the asset's own `energy:` / `bpm:` tags.
 
-import { useMemo, useRef, useState, useTransition } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useMemo, useOptimistic, useRef, useState, useTransition } from "react";
 import type { SafeAudioAssetDto } from "@/lib/services/audioAssetAccess";
+import type { AudioLibraryPage } from "@/lib/services/audioLibraryQuery";
 import { parseAssetMetadata } from "@/lib/audio/assetMetadata";
+import {
+  BPMS, DEFAULT_PARAMS, DURATIONS, KINDS, KIND_LABELS, LIBRARY_TABS, NEEDS_RIGHTS, NOT_SET, PAGE_SIZE, SORTS, TAB_LABELS,
+  toLibrarySearch, type LibraryParams,
+} from "@/lib/audio/libraryParams";
 import { archiveMyAudioAsset, restoreMyAudioAsset, uploadMyAudioAsset, type AssetMetaDto } from "./actions";
 import { useStudioAudio } from "../StudioAudio";
 import { Icon } from "../StudioIcons";
 
-type Filter = "all" | "mine" | "system" | "archived" | "needs_rights" | "failed";
-
-const FILTER_LABELS: Record<Filter, string> = {
-  all: "All",
-  mine: "My Library",
-  system: "System Library",
-  archived: "Archived",
-  needs_rights: "Needs Rights Review",
-  failed: "Failed",
-};
-
-const KINDS = ["theme_intro", "theme_outro", "bed", "stinger", "sfx", "highlight"];
-const KIND_LABELS: Record<string, string> = {
-  theme_intro: "Intro theme",
-  theme_outro: "Outro theme",
-  bed: "Music bed",
-  stinger: "Stinger",
-  sfx: "Reaction SFX",
-  highlight: "Highlight",
-};
 const SFX_CATEGORIES = ["laugh", "crowd", "airhorn", "buzzer", "rimshot", "whoosh", "impact"];
-const NEEDS_RIGHTS = ["pending", "rejected", "expired", "revoked"];
-
-const DURATIONS = [
-  { key: "lt5", label: "Under 5s", test: (ms: number) => ms < 5_000 },
-  { key: "5to30", label: "5s to 30s", test: (ms: number) => ms >= 5_000 && ms < 30_000 },
-  { key: "30to120", label: "30s to 2m", test: (ms: number) => ms >= 30_000 && ms < 120_000 },
-  { key: "gt120", label: "Over 2m", test: (ms: number) => ms >= 120_000 },
-];
-const BPMS = [
-  { key: "lt100", label: "Under 100", test: (n: number) => n < 100 },
-  { key: "100to119", label: "100 to 119", test: (n: number) => n >= 100 && n < 120 },
-  { key: "120to134", label: "120 to 134", test: (n: number) => n >= 120 && n < 135 },
-  { key: "gte135", label: "135 and over", test: (n: number) => n >= 135 },
-];
-const SORTS = [
-  { key: "type", label: "Type, then name" },
-  { key: "name", label: "Name" },
-  { key: "newest", label: "Newest first" },
-  { key: "shortest", label: "Shortest first" },
-  { key: "longest", label: "Longest first" },
-  { key: "bpm", label: "BPM, slowest first" },
-  { key: "used", label: "Most used by you" },
-];
-const NOT_SET = "__not_set";
-// ponytail: the whole accessible library arrives in one read (as it did
-// before) and is filtered in the browser; rows are revealed 40 at a time so
-// the DOM stays small. Upgrade path if a library outgrows one read: move the
-// filters into listAccessibleAudioAssets and page on the server.
-const PAGE = 40;
 
 function fmtDuration(ms: number | null): string {
   if (!ms) return "";
@@ -76,32 +39,52 @@ function fmtDuration(ms: number | null): string {
   return s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`;
 }
 
-const uniq = (values: (string | null)[]) => [...new Set(values.filter((v): v is string => !!v))].sort((a, b) => a.localeCompare(b));
+type SelectKey = "energy" | "genre" | "mood" | "bpm" | "duration" | "source" | "show";
 
 export default function AudioLibrary(props: {
   initialAssets: SafeAudioAssetDto[];
   podcasts: Array<{ id: string; name: string }>;
   usage: Record<string, number>;
   meta: Record<string, AssetMetaDto>;
+  paging: Omit<AudioLibraryPage, "items">;
+  params: LibraryParams;
 }) {
-  const [filter, setFilter] = useState<Filter>("all");
-  const [kind, setKind] = useState("");
-  const [q, setQ] = useState("");
-  const [energy, setEnergy] = useState("");
-  const [genre, setGenre] = useState("");
-  const [mood, setMood] = useState("");
-  const [bpm, setBpm] = useState("");
-  const [duration, setDuration] = useState("");
-  const [source, setSource] = useState("");
-  const [missingOnly, setMissingOnly] = useState(false);
-  const [sort, setSort] = useState("type");
-  const [shown, setShown] = useState(PAGE);
+  const { paging } = props;
+  const router = useRouter();
+  const [navigating, startNav] = useTransition();
+  // Shows the requested view at once while the server renders it.
+  const [view, setView] = useOptimistic<LibraryParams>({ ...props.params, page: paging.page });
+  const [q, setQ] = useState(props.params.q);
+  const [syncedQ, setSyncedQ] = useState(props.params.q);
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [status, setStatus] = useState<string>("");
   const [pending, startTransition] = useTransition();
   const formRef = useRef<HTMLFormElement | null>(null);
   const [uploadScope, setUploadScope] = useState<"owner_private" | "podcast_private">("owner_private");
   const [uploadKind, setUploadKind] = useState("stinger");
   const player = useStudioAudio();
+
+  // The URL's search text changed (back/forward, a shared link): show it,
+  // unless the person is typing in the box — then their text wins.
+  if (props.params.q !== syncedQ) {
+    setSyncedQ(props.params.q);
+    const typing = typeof document !== "undefined" && document.activeElement?.getAttribute("type") === "search";
+    if (!typing) setQ(props.params.q);
+  }
+
+  /** Change the view. Anything but a page change starts again at page 1. */
+  const go = (patch: Partial<LibraryParams>) => {
+    const next: LibraryParams = { ...view, page: 1, ...patch };
+    startNav(() => {
+      setView(next);
+      router.replace(`/studio/audio${toLibrarySearch(next)}`, { scroll: false });
+    });
+  };
+  const onSearch = (value: string) => {
+    setQ(value);
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+    searchTimer.current = setTimeout(() => go({ q: value.trim() }), 300);
+  };
 
   // One view-model per asset: the DTO plus its stored metadata, resolved once.
   const rows = useMemo(() => props.initialAssets.map((a) => {
@@ -130,71 +113,16 @@ export default function AudioLibrary(props: {
     return { a, ...fields, cueState: cue?.state ?? "unclassified", cueLabel, missing, used: props.usage[a.id] ?? 0 };
   }), [props.initialAssets, props.meta, props.usage]);
 
-  const inScope = useMemo(() => {
-    switch (filter) {
-      case "mine": return rows.filter(({ a }) => (a.scope === "owner_private" || a.scope === "podcast_private") && !a.isArchived);
-      case "system": return rows.filter(({ a }) => a.scope === "shared_system" && !a.isArchived);
-      case "archived": return rows.filter(({ a }) => a.isArchived);
-      case "needs_rights": return rows.filter(({ a }) => NEEDS_RIGHTS.includes(a.rightsStatus) || a.legacyScopeReviewRequired);
-      case "failed": return rows.filter(({ a }) => a.processingStatus === "failed");
-      default: return rows.filter(({ a }) => !a.isArchived);
-    }
-  }, [rows, filter]);
-
-  // Filter options are the values that actually occur in this library.
-  const options = useMemo(() => ({
-    energy: uniq(rows.map((r) => r.energy)),
-    genre: uniq(rows.map((r) => r.genre)),
-    mood: uniq(rows.flatMap((r) => r.moods)),
-    source: uniq(rows.map((r) => r.source)),
-  }), [rows]);
-
-  const kindCounts = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const { a } of inScope) counts[a.kind] = (counts[a.kind] ?? 0) + 1;
-    return counts;
-  }, [inScope]);
-
-  const visible = useMemo(() => {
-    const needle = q.trim().toLowerCase();
-    const pick = <T,>(value: T | null, wanted: string, match: (v: T) => boolean) =>
-      !wanted || (wanted === NOT_SET ? value == null : value != null && match(value));
-    const list = inScope.filter((r) =>
-      (!kind || r.a.kind === kind) &&
-      (!needle || [r.a.name, r.a.category ?? "", KIND_LABELS[r.a.kind] ?? r.a.kind, ...r.a.tags, ...r.moods, r.genre ?? ""].some((s) => s.toLowerCase().includes(needle))) &&
-      pick(r.energy, energy, (v) => v === energy) &&
-      pick(r.genre, genre, (v) => v === genre) &&
-      (!mood || (mood === NOT_SET ? r.moods.length === 0 : r.moods.includes(mood))) &&
-      pick(r.bpm, bpm, (v) => !!BPMS.find((b) => b.key === bpm)?.test(v)) &&
-      pick(r.a.durationMs || null, duration, (v) => !!DURATIONS.find((d) => d.key === duration)?.test(v)) &&
-      (!source || r.source === source) &&
-      (!missingOnly || r.missing.length > 0)
-    );
-    const byName = (x: typeof list[number], y: typeof list[number]) => x.a.name.localeCompare(y.a.name);
-    // Rows without the sorted value go last, whichever direction.
-    const num = (get: (r: typeof list[number]) => number | null, dir: 1 | -1) => (x: typeof list[number], y: typeof list[number]) => {
-      const a = get(x), b = get(y);
-      if (a == null || b == null) return a == null ? (b == null ? byName(x, y) : 1) : -1;
-      return (a - b) * dir || byName(x, y);
-    };
-    const sorters: Record<string, (x: typeof list[number], y: typeof list[number]) => number> = {
-      type: (x, y) => KINDS.indexOf(x.a.kind) - KINDS.indexOf(y.a.kind) || byName(x, y),
-      name: byName,
-      newest: (x, y) => y.a.createdAt.localeCompare(x.a.createdAt),
-      shortest: num((r) => r.a.durationMs || null, 1),
-      longest: num((r) => r.a.durationMs || null, -1),
-      bpm: num((r) => r.bpm, 1),
-      used: (x, y) => y.used - x.used || byName(x, y),
-    };
-    return [...list].sort(sorters[sort] ?? sorters.type);
-  }, [inScope, kind, q, energy, genre, mood, bpm, duration, source, missingOnly, sort]);
-
-  const filtersOn = !!(kind || q || energy || genre || mood || bpm || duration || source || missingOnly);
+  const showNames = useMemo(() => new Map(props.podcasts.map((p) => [p.id, p.name])), [props.podcasts]);
+  const filtersOn = !!(view.kind || view.q || view.energy || view.genre || view.mood || view.bpm || view.duration || view.source || view.show || view.missing);
   const clearFilters = () => {
-    setKind(""); setQ(""); setEnergy(""); setGenre(""); setMood(""); setBpm(""); setDuration(""); setSource(""); setMissingOnly(false); setShown(PAGE);
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+    setQ("");
+    go({ ...DEFAULT_PARAMS, tab: view.tab, sort: view.sort });
   };
-  // Any change to what is listed starts again from the first page of rows.
-  const narrow = <T,>(set: (v: T) => void) => (v: T) => { set(v); setShown(PAGE); };
+  const pageHref = (page: number) => `/studio/audio${toLibrarySearch({ ...view, page })}`;
+  const first = paging.total ? (paging.page - 1) * PAGE_SIZE + 1 : 0;
+  const last = Math.min(paging.total, paging.page * PAGE_SIZE);
 
   const onUpload = (formData: FormData) => {
     setStatus("Uploading and validating…");
@@ -209,10 +137,10 @@ export default function AudioLibrary(props: {
     });
   };
 
-  const select = (label: string, value: string, onChange: (v: string) => void, opts: { value: string; label: string }[], withNotSet = true) => (
+  const select = (label: string, key: SelectKey, opts: { value: string; label: string }[], withNotSet = true) => (
     <label>
       {label}
-      <select className="select" value={value} onChange={(e) => onChange(e.target.value)}>
+      <select className="select" value={view[key]} onChange={(e) => go({ [key]: e.target.value })}>
         <option value="">Any</option>
         {opts.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         {withNotSet && <option value={NOT_SET}>Not set</option>}
@@ -220,38 +148,36 @@ export default function AudioLibrary(props: {
     </label>
   );
 
-  const page = visible.slice(0, shown);
-
   return (
     <div data-testid="audio-library" className="mam">
       <div className="mamMain">
         {/* Screen-reader-visible processing/status line; also visible text. */}
         <p aria-live="polite" role="status" data-testid="library-status" className="alStatus">
-          {pending ? "Working…" : status}
+          {pending ? "Working…" : navigating ? "Loading…" : status}
         </p>
 
         <nav aria-label="Library filters" className="alChipRow">
-          {(Object.keys(FILTER_LABELS) as Filter[]).map((f) => (
+          {LIBRARY_TABS.map((f) => (
             <button
               key={f}
               type="button"
-              onClick={() => { setFilter(f); setShown(PAGE); }}
-              aria-pressed={filter === f}
+              onClick={() => go({ tab: f })}
+              aria-pressed={view.tab === f}
               data-testid={`filter-${f}`}
             >
-              {FILTER_LABELS[f]}
+              {TAB_LABELS[f]}
             </button>
           ))}
           <a href="#audio-upload" className="mamJump">Upload audio</a>
         </nav>
 
         <div className="mamTypes" role="group" aria-label="Asset type">
-          <button type="button" aria-pressed={kind === ""} onClick={() => narrow(setKind)("")}>
-            All types <span className="mamCount">{inScope.length}</span>
+          <button type="button" aria-pressed={view.kind === ""} onClick={() => go({ kind: "" })}>
+            All types <span className="mamCount">{paging.tabTotal}</span>
           </button>
           {KINDS.map((k) => (
-            <button key={k} type="button" aria-pressed={kind === k} onClick={() => narrow(setKind)(k)}>
-              {KIND_LABELS[k]} <span className="mamCount">{kindCounts[k] ?? 0}</span>
+            <button key={k} type="button" aria-pressed={view.kind === k} onClick={() => go({ kind: k })}>
+              {KIND_LABELS[k]} <span className="mamCount">{paging.kindCounts[k] ?? 0}</span>
             </button>
           ))}
         </div>
@@ -259,45 +185,48 @@ export default function AudioLibrary(props: {
         <div className="mamFilters" role="search" aria-label="Search and filter assets">
           <label className="mamSearch">
             Search
-            <input className="input" type="search" value={q} onChange={(e) => narrow(setQ)(e.target.value)} placeholder="Name, tag, mood or genre" />
+            <input className="input" type="search" value={q} onChange={(e) => onSearch(e.target.value)} placeholder="Name, tag, mood or genre" />
           </label>
-          {select("Energy", energy, narrow(setEnergy), options.energy.map((v) => ({ value: v, label: v })))}
-          {select("BPM", bpm, narrow(setBpm), BPMS.map((b) => ({ value: b.key, label: b.label })))}
-          {select("Genre", genre, narrow(setGenre), options.genre.map((v) => ({ value: v, label: v })))}
-          {select("Mood", mood, narrow(setMood), options.mood.map((v) => ({ value: v, label: v })))}
-          {select("Duration", duration, narrow(setDuration), DURATIONS.map((d) => ({ value: d.key, label: d.label })))}
-          {select("Source", source, narrow(setSource), options.source.map((v) => ({ value: v, label: v })), false)}
+          {select("Energy", "energy", paging.options.energy.map((v) => ({ value: v, label: v })))}
+          {select("BPM", "bpm", BPMS.map((b) => ({ value: b.key, label: b.label })))}
+          {select("Genre", "genre", paging.options.genre.map((v) => ({ value: v, label: v })))}
+          {select("Mood", "mood", paging.options.mood.map((v) => ({ value: v, label: v })))}
+          {select("Duration", "duration", DURATIONS.map((d) => ({ value: d.key, label: d.label })))}
+          {select("Source", "source", paging.options.source.map((v) => ({ value: v, label: v })), false)}
+          {props.podcasts.length > 0 && select("Show", "show", props.podcasts.map((p) => ({ value: p.id, label: p.name })), false)}
           <label>
             Sort by
-            <select className="select" value={sort} onChange={(e) => setSort(e.target.value)}>
+            <select className="select" value={view.sort} onChange={(e) => go({ sort: e.target.value as LibraryParams["sort"] })}>
               {SORTS.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
             </select>
           </label>
           <label className="mamCheck">
-            <input type="checkbox" checked={missingOnly} onChange={(e) => narrow(setMissingOnly)(e.target.checked)} />
+            <input type="checkbox" checked={view.missing} onChange={(e) => go({ missing: e.target.checked })} />
             Only assets missing metadata
           </label>
         </div>
 
         <p className="mamSummary">
-          {visible.length.toLocaleString()} of {inScope.length.toLocaleString()} asset{inScope.length === 1 ? "" : "s"}
+          {paging.total.toLocaleString()} of {paging.tabTotal.toLocaleString()} asset{paging.tabTotal === 1 ? "" : "s"}
+          {paging.total > PAGE_SIZE && <> · showing {first.toLocaleString()}–{last.toLocaleString()}</>}
           {filtersOn && <> · <button type="button" className="mamLink" onClick={clearFilters}>Clear filters</button></>}
         </p>
 
         {/* A list, not a table: nothing scrolls sideways, every control is a
             native button in tab order, and each row restacks on a phone. */}
         <ul className="mamList" data-testid="asset-table" aria-label="Audio assets">
-          {visible.length === 0 && (
+          {rows.length === 0 && (
             <li className="mamEmpty" data-testid="empty-state">
               {filtersOn ? "No asset matches these filters." : "Nothing here yet."}
             </li>
           )}
-          {page.map(({ a, energy: e, energyFrom, bpm: b, bpmFrom, genre: g, moods, source: src, missing, used }) => {
+          {rows.map(({ a, energy: e, energyFrom, bpm: b, bpmFrom, genre: g, moods, source: src, missing, used }) => {
             const trackId = `asset-${a.id}`;
             const playing = player.track?.id === trackId && player.playing;
             const needsRights = NEEDS_RIGHTS.includes(a.rightsStatus) || a.legacyScopeReviewRequired;
             const kindLabel = `${KIND_LABELS[a.kind] ?? a.kind}${a.category ? ` · ${a.category}` : ""}`;
             const dur = fmtDuration(a.durationMs);
+            const showName = a.scope === "podcast_private" && a.podcastId ? showNames.get(a.podcastId) : undefined;
             return (
               <li key={a.id} data-testid={`asset-${a.id}`} className="mamRow" data-archived={a.isArchived ? "true" : undefined}>
                 <button
@@ -317,7 +246,7 @@ export default function AudioLibrary(props: {
                 <div className="mamWhat">
                   <span className="mamName">{a.name}{a.isArchived ? " (archived)" : ""}</span>
                   <span className="mamSub">
-                    {kindLabel} · {a.scopeLabel} · {dur || <em className="mamUnset">duration not set</em>}
+                    {kindLabel} · {showName ? `Show: ${showName}` : a.scopeLabel} · {dur || <em className="mamUnset">duration not set</em>}
                   </span>
                 </div>
 
@@ -361,10 +290,16 @@ export default function AudioLibrary(props: {
             );
           })}
         </ul>
-        {visible.length > shown && (
-          <button type="button" className="mamMore" onClick={() => setShown((n) => n + PAGE)}>
-            Show {Math.min(PAGE, visible.length - shown)} more ({(visible.length - shown).toLocaleString()} not shown)
-          </button>
+        {paging.pageCount > 1 && (
+          <nav aria-label="Pages" className="mamPager" data-testid="library-pager">
+            {paging.page > 1
+              ? <Link href={pageHref(paging.page - 1)} scroll={false} className="mamMore" data-testid="page-prev">Previous {PAGE_SIZE}</Link>
+              : <span />}
+            <span aria-current="page">Page {paging.page.toLocaleString()} of {paging.pageCount.toLocaleString()}</span>
+            {paging.page < paging.pageCount
+              ? <Link href={pageHref(paging.page + 1)} scroll={false} className="mamMore" data-testid="page-next">Next {Math.min(PAGE_SIZE, paging.total - last)}</Link>
+              : <span />}
+          </nav>
         )}
       </div>
 

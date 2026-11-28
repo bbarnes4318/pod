@@ -14,6 +14,7 @@ import { encodeShowForgeState, showForgeStateSchema, type ShowForgeState } from 
 import { WEEKDAYS, SEGMENT_MIN, SEGMENT_MAX, type PodcastInput } from "./config";
 import { enqueueEpisodeBuildForPodcast } from "@/lib/services/recurringPodcastService";
 import { BUSINESS_PRODUCTION_NOT_READY, isBusinessPodcast } from "@/lib/business/intelligenceType";
+import { isProductionStyle, type ProductionStyle } from "@/lib/audio/soundDesignShared";
 
 interface Validated {
   name: string;
@@ -24,6 +25,7 @@ interface Validated {
   segmentCount: number;
   hostIds: string[];
   showForge: ShowForgeState;
+  productionStyle?: ProductionStyle;
 }
 
 async function validatePodcastInput(input: PodcastInput, userId?: string): Promise<{ ok: true; data: Validated } | { ok: false; error: string }> {
@@ -78,6 +80,10 @@ async function validatePodcastInput(input: PodcastInput, userId?: string): Promi
   });
   if (hosts.length !== hostIds.length) return { ok: false, error: "One selected host is unavailable." };
 
+  if (input.productionStyle != null && !isProductionStyle(input.productionStyle)) {
+    return { ok: false, error: "Pick a sound style: clean, light or full." };
+  }
+
   const parsedShow = showForgeStateSchema.safeParse(input.showForge);
   if (!parsedShow.success) {
     const issue = parsedShow.error.issues[0];
@@ -93,7 +99,7 @@ async function validatePodcastInput(input: PodcastInput, userId?: string): Promi
 
   return {
     ok: true,
-    data: { name, cadence: input.cadence, scheduleDays, verticals, teams, segmentCount, hostIds, showForge: parsedShow.data },
+    data: { name, cadence: input.cadence, scheduleDays, verticals, teams, segmentCount, hostIds, showForge: parsedShow.data, productionStyle: input.productionStyle ?? undefined },
   };
 }
 
@@ -118,10 +124,11 @@ function canonicalRows(v: Validated) {
       maxWords: null,
       minDebateScore: null,
     },
+    // Only what the creator actually set. Create fills the defaults; an update
+    // must not reset a style chosen on Sound and branding or by Quick Start.
     production: {
       hostIds: v.hostIds,
-      productionStyle: "full",
-      sfxDensity: "subtle",
+      ...(v.productionStyle ? { productionStyle: v.productionStyle } : {}),
     },
   };
 }
@@ -152,7 +159,7 @@ export async function createPodcast(input: PodcastInput) {
         select: { id: true },
       });
       await tx.podcastEditorialConfig.create({ data: { podcastId: created.id, ...rows.editorial } });
-      await tx.podcastProductionConfig.create({ data: { podcastId: created.id, ...rows.production } });
+      await tx.podcastProductionConfig.create({ data: { podcastId: created.id, productionStyle: "full", sfxDensity: "subtle", ...rows.production } });
       await tx.podcastPublishingConfig.create({ data: { podcastId: created.id } });
       await tx.showContinuity.create({ data: { podcastId: created.id } });
       return created;
@@ -215,7 +222,7 @@ export async function updatePodcast(id: string, input: PodcastInput) {
       });
       await tx.podcastProductionConfig.upsert({
         where: { podcastId: id },
-        create: { podcastId: id, ...rows.production },
+        create: { podcastId: id, productionStyle: "full", sfxDensity: "subtle", ...rows.production },
         update: rows.production,
       });
       await tx.podcastPublishingConfig.upsert({ where: { podcastId: id }, create: { podcastId: id }, update: {} });

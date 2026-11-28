@@ -111,6 +111,46 @@ async function main() {
     assert(r.ok, "lock released after provider error, so a retry works");
   });
 
+  // ---- lock loss stops further paid calls ----
+  await check("signal aborts when another request takes over the lock, and a call loop stops", async () => {
+    const redis = createMemoryLimiterStore();
+    let providerCalls = 0;
+    const r = await withInFlightLock("lost", 1500, async (signal) => {
+      for (let i = 0; i < 10; i++) {
+        if (signal.aborted) break;
+        providerCalls++;
+        if (i === 0) redis.data.set("inflight:lost", { v: "someone-else", exp: Date.now() + 60_000 }); // our lock expired and was re-taken
+        await sleep(300);
+      }
+      return signal.aborted;
+    }, { redis });
+    assert(r.ok && r.value === true, "signal must be aborted after ownership is lost");
+    assert(providerCalls <= 5, `loop must stop soon after the next renewal (made ${providerCalls} calls)`);
+    assert(redis.data.get("inflight:lost")?.v === "someone-else", "the new holder's lock is untouched");
+  });
+  await check("signal aborts when renewal fails (Redis down mid-call)", async () => {
+    const redis = createMemoryLimiterStore();
+    const good = redis.eval.bind(redis);
+    const r = await withInFlightLock("down", 1500, async (signal) => {
+      redis.eval = async () => { throw new Error("down"); };
+      await sleep(1300);
+      return signal.aborted;
+    }, { redis });
+    redis.eval = good;
+    assert(r.ok && r.value === true, "renewal failure must abort the signal");
+  });
+  await check("signal stays clear while renewals succeed", async () => {
+    const redis = createMemoryLimiterStore();
+    const r = await withInFlightLock("fine", 1500, async (signal) => { await sleep(2200); return signal.aborted; }, { redis });
+    assert(r.ok && r.value === false, "healthy lock must not abort");
+  });
+  await check("audition line-by-line voicing checks the lock signal before each provider call", async () => {
+    const s = fs.readFileSync(path.join(process.cwd(), "src/app/studio/hosts/chemistryActions.ts"), "utf8");
+    assert(/withInFlightLock\(`audition-voice:[^)]*\(signal\) => voiceFor\([^)]*signal\)/.test(s), "voiceChemistryScene must pass the lock signal to voiceFor");
+    const loop = s.slice(s.indexOf("for (const [i, l] of clean.lines.entries())"));
+    assert(loop.indexOf("signal?.aborted") >= 0 && loop.indexOf("signal?.aborted") < loop.indexOf("synthesizeSpeech("), "loop must check signal before synthesizeSpeech");
+  });
+
   // ---- quota ----
   await check("hourly paid quota refuses once exceeded, with retry guidance", async () => {
     const redis = createMemoryLimiterStore();
@@ -143,7 +183,9 @@ async function main() {
     return s.slice(i, next < 0 ? undefined : i + 10 + next);
   };
   const covered: [string, string, string, string?][] = [
-    ["app/studio/create/producerActions.ts", "proposeFor", "briefDraft", "generateStructuredOutput"],
+    // The brief logic lives in lib (so it is not itself an exported server action);
+    // the lock that wraps it is asserted on the action below.
+    ["lib/studio/executiveProducer.ts", "draftExecutiveBriefFor", "briefDraft", "generateStructuredOutput"],
     ["app/studio/hosts/chemistryActions.ts", "writeFor", "auditionWrite", "generateStructuredOutput"],
     ["app/studio/hosts/chemistryActions.ts", "voiceFor", "auditionVoice", "synthesizeDialogueScene"],
     ["app/studio/shows/new/quickStartActions.ts", "recommendFor", "quickStart", "generateStructuredOutput"],
@@ -165,6 +207,13 @@ async function main() {
       if (provider) { const call = provider.includes("(") ? provider : `${provider}(`; assert(body.indexOf(call) > at, `${provider} must come after the charge`); }
     });
   }
+  await check("proposeExecutiveBrief runs the brief draft under the per-user in-flight lock", async () => {
+    const body = fnBody("app/studio/create/producerActions.ts", "proposeExecutiveBrief");
+    const auth = body.indexOf("currentUser()");
+    const lock = body.indexOf("withInFlightLock(`brief:${user.id}`");
+    assert(auth >= 0 && lock > auth, "auth, then the brief:<user> lock");
+    assert(body.indexOf("draftExecutiveBriefFor(", lock) > lock, "draftExecutiveBriefFor must run inside the lock");
+  });
 
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

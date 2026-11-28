@@ -1757,6 +1757,10 @@ export async function stitchFinalEpisodeAudio(input: StitchInput) {
       scriptId,
       finalStatus: "completed",
       finalAudioUrl: uploadResult.url,
+      // Where each clip ACTUALLY sits in this master (after intro, break room
+      // and inserted clips): [lineIndex, startMs, durationMs]. The mix view
+      // navigates by these instead of re-estimating gaps.
+      lineStarts: plannedLines.map((l, i) => [l.lineIndex, Math.round(dialogueClips[i].startMs), Math.round(dialogueClips[i].durationMs)]),
       durationSeconds: Math.round(finalDurationSeconds),
       lineCount,
       audioSegmentCount: validatedSegments.length,

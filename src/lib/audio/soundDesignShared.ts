@@ -42,6 +42,22 @@ export function isSfxDensity(v: unknown): v is SfxDensity {
   return typeof v === "string" && (SFX_DENSITIES as string[]).includes(v);
 }
 
+/**
+ * A show episode's sound settings: what the episode itself asked for wins,
+ * otherwise the SHOW's saved production style / SFX density
+ * (PodcastProductionConfig). Without this, an episode built from a show by the
+ * scheduler or queue had no sound setting at all and the mix fell back to the
+ * global default, ignoring the show. Invalid stored values are ignored.
+ */
+export function inheritShowSoundDesign(
+  episode: { style?: string; sfxDensity?: string } | undefined,
+  show: { productionStyle?: string | null; sfxDensity?: string | null } | null | undefined
+): { style?: string; sfxDensity?: string } | undefined {
+  const style = episode?.style ?? (isProductionStyle(show?.productionStyle) ? show!.productionStyle! : undefined);
+  const sfxDensity = episode?.sfxDensity ?? (isSfxDensity(show?.sfxDensity) ? show!.sfxDensity! : undefined);
+  return style || sfxDensity ? { ...(style ? { style } : {}), ...(sfxDensity ? { sfxDensity } : {}) } : undefined;
+}
+
 /** Per-episode settings stored in Episode.soundDesign. */
 export interface EpisodeSoundDesign {
   style?: ProductionStyle;

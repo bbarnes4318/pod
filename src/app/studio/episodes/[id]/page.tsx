@@ -11,6 +11,7 @@ import { qualityOf, fmtDuration, fmtDate, statusChip, nextActionFor } from "../.
 import { getEpisodeTranscriptVM } from "@/lib/services/transcriptView";
 import { getEpisodeMixVM } from "@/lib/services/mixView";
 import { BriefSummary } from "./BriefSummary";
+import { readBrief, briefRundownGuide } from "@/lib/studio/executiveBrief";
 import StudioPlayer, { PlayerChapter, HostSpan } from "./StudioPlayer";
 import EpisodeWorkspace, { WorkspaceTab } from "./EpisodeWorkspace";
 import EditorialGatePanel from "./EditorialGatePanel";
@@ -287,9 +288,13 @@ export default async function EpisodePage({ params }: { params: Promise<{ id: st
   // ---- Rundown: what this episode covers, in order ----
   // Read from the script that exists. Before there is one, the rundown is the
   // topics the episode was created from; nothing here is projected.
+  // The brief's segment objectives sit on the script segment about the same
+  // story (matched by topic id, never by position); the summary lists only the
+  // ones that did not land on a segment.
+  const briefGuide = briefRundownGuide(readBrief(episode.editorialBrief), segments.map((seg) => (typeof seg?.topicId === "string" ? seg.topicId : null)));
   const rundownNode = (
     <div className="epRundown">
-      <BriefSummary value={episode.editorialBrief} />
+      <BriefSummary value={episode.editorialBrief} placedSegments={briefGuide?.placed.flatMap((p) => (p ? [p.index] : [])) ?? []} />
       {segments.length === 0 ? (
         <p className="epNote">The rundown appears as soon as the script is drafted.</p>
       ) : (
@@ -305,6 +310,11 @@ export default async function EpisodePage({ params }: { params: Promise<{ id: st
                   <span className="epRundownMeta">
                     {String(seg.type ?? "segment").replace(/_/g, " ")} · {lines.length} line{lines.length === 1 ? "" : "s"} · {words} words
                   </span>
+                  {briefGuide?.placed[i] && (
+                    <span className="epRundownMeta" data-testid={`episode-brief-segment-${i}`}>
+                      Brief, part {briefGuide.placed[i]!.part} of {briefGuide.placed[i]!.of}: <strong>{briefGuide.placed[i]!.title}</strong> — {briefGuide.placed[i]!.goal}
+                    </span>
+                  )}
                 </span>
                 <Link href="#transcript" className="btnSubtle btnSm">Read</Link>
               </li>

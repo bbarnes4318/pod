@@ -33,6 +33,7 @@ import { e2eAuditionAudio, e2eAuditionRawScene } from "@/lib/talent/e2eAuditionS
 
 const ROLE = "script_movement" as const; // the dialogue writer
 const MAX_TOKENS = 2500;
+const LOCK_LOST = "Voicing stopped because a safety service lost contact, so no further lines were sent to the voice engine. Try again in a minute.";
 
 type Fail = { success: false; error: string };
 const arr = (v: unknown) => (Array.isArray(v) ? v.map(String) : []);
@@ -118,11 +119,11 @@ export type VoicedAudition =
 export async function voiceChemistryScene(scene: AuditionScene, onlyLines?: number[]): Promise<{ success: true; audio: VoicedAudition } | Fail> {
   const user = await currentUser();
   if (!user) return { success: false, error: "Please sign in." };
-  const run = await withInFlightLock(`audition-voice:${user.id}`, 180_000, () => voiceFor(user, scene, onlyLines));
+  const run = await withInFlightLock(`audition-voice:${user.id}`, 180_000, (signal) => voiceFor(user, scene, onlyLines, signal));
   return run.ok ? run.value : { success: false, error: lockRefusal(run.reason, "A scene is already being voiced. Wait for it to finish.") };
 }
 
-async function voiceFor(user: { id: string }, scene: AuditionScene, onlyLines?: number[]): Promise<{ success: true; audio: VoicedAudition } | Fail> {
+async function voiceFor(user: { id: string }, scene: AuditionScene, onlyLines?: number[], signal?: AbortSignal): Promise<{ success: true; audio: VoicedAudition } | Fail> {
   const loaded = await loadHosts(user.id, scene?.hostIds ?? []);
   if ("error" in loaded) return { success: false, error: loaded.error! };
   const ids = loaded.rows.map((h) => h.id);
@@ -154,6 +155,8 @@ async function voiceFor(user: { id: string }, scene: AuditionScene, onlyLines?: 
     return { success: true, audio: { mode: "scene", audioDataUrl: `data:audio/wav;base64,${buf.toString("base64")}`, durationMs: 600, engine: `${sceneEngine} e2e-fixture` } };
   }
   const tts = sceneEngine && !stubbed ? getTTSProvider(sceneEngine) : null;
+  // The duplicate-request lock was lost (Redis outage, expiry): make no provider call at all.
+  if (signal?.aborted) return { success: false, error: LOCK_LOST };
 
   // One performed scene: the engine hears the whole exchange, so turns, cut-ins and reactions connect.
   if (sceneEngine && tts && providerSupportsSceneRendering(sceneEngine) && isDialogueSceneProvider(tts)) {
@@ -194,6 +197,8 @@ async function voiceFor(user: { id: string }, scene: AuditionScene, onlyLines?: 
   const wanted = Array.isArray(onlyLines) && onlyLines.length ? new Set(onlyLines.filter((n) => Number.isInteger(n))) : null;
   for (const [i, l] of clean.lines.entries()) {
     if (wanted && !wanted.has(i)) continue;
+    // Lost the lock mid-scene: stop paying for lines; the rest come back as failed so they can be retried.
+    if (signal?.aborted) { failedLines.push(i); continue; }
     const h = byId.get(l.speakerHostId)!;
     try {
       if (stubbed) {
@@ -209,6 +214,7 @@ async function voiceFor(user: { id: string }, scene: AuditionScene, onlyLines?: 
       clips.push({ lineIndex: i, audioDataUrl: `data:${r.contentType || "audio/mpeg"};base64,${r.audioBuffer.toString("base64")}`, durationMs: r.durationMs ?? null });
     } catch { failedLines.push(i); }
   }
+  if (!clips.length && signal?.aborted) return { success: false, error: LOCK_LOST };
   if (!clips.length) return { success: false, error: "None of the lines could be voiced. Check each host's voice in their profile." };
   return { success: true, audio: { mode: "lines", clips, engine: [...engines].join(" + "), failedLines } };
 }

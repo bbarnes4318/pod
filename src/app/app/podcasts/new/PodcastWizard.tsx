@@ -26,6 +26,8 @@ export interface WizardInitial {
   segmentCount?: number;
   hostIds?: string[];
   showForge?: ShowForgeState;
+  /** Carried through unchanged (e.g. a Quick Start pick); the wizard has no sound step. */
+  productionStyle?: PodcastInput["productionStyle"];
 }
 
 const STEPS = ["Spark", "Promise", "World", "Cast", "Episode DNA", "Storylines", "Schedule", "Launch"];
@@ -187,7 +189,7 @@ export default function PodcastWizard({ hosts, teams, initial = {}, podcastId, p
     setError(null);
     const input: PodcastInput = {
       name: name.trim(), cadence, scheduleDays, verticals, teams: teamIds,
-      segmentCount, hostIds, showForge,
+      segmentCount, hostIds, showForge, productionStyle: initial.productionStyle,
     };
     startTransition(async () => {
       const result = podcastId ? await updatePodcast(podcastId, input) : await createPodcast(input);

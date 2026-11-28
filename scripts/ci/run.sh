@@ -415,6 +415,7 @@ QUALITY_STEPS=(
   "production-release-gate|npm run test:production-release-gate"
   "release-integrity|npm run test:release-integrity"
   "audio-workspace|npm run test:audio-workspace"
+  "audio-library-query|npm run test:audio-library-query"
   "chemistry-audition|npm run test:chemistry-audition"
   "executive-brief|npm run test:executive-brief"
   "resource-protection|npm run test:resource-protection"
@@ -486,6 +487,10 @@ INTEGRATION_STEPS=(
   "integration-auditions|npm run test:integration-auditions"
   "integration-learning|npm run test:integration-learning"
   "integration-release-integrity|npm run test:integration-release-integrity"
+  "integration-analytics|npm run test:integration-analytics"
+  "integration-audio-library|npm run test:integration-audio-library"
+  "integration-redis-protection|npm run test:integration-redis-protection"
+  "integration-production-pipeline|npm run test:integration-production-pipeline"
 )
 
 do_integration() {
