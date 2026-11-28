@@ -137,6 +137,11 @@ interface GenerateScenesInput {
   onlySceneIndexes?: number[];
   providerOverride?: string;
   voiceOverrides?: TtsVoiceOverrides;
+  /** Return a summary with failed scenes instead of throwing, so the caller
+   *  can retry only those scenes inside the same stage (dispatchTtsGeneration)
+   *  and decide the final verdict itself. Partial single-line fallback still
+   *  throws. */
+  returnIncomplete?: boolean;
 }
 
 /** Load everything the planner needs and build the ScenePlan for a script. */
@@ -518,7 +523,14 @@ export async function generateDialogueScenes(input: GenerateScenesInput): Promis
           throw new SceneGenerationError("storage_failed", `Scene upload failed: ${(err as Error).message}`);
         }
 
-        await db.dialogueSceneAudio.update({
+        // The first ready candidate becomes THE take for this scene index. Any
+        // take still selected there (a render of the scene's text before an
+        // edit) is unselected in the same transaction: the force path does
+        // this up front, but a normal re-voice after an edit did not, which
+        // left two selected takes for one scene and the stitcher refusing the
+        // master ("duplicates") on every retry.
+        const selectThis = !sceneReady;
+        const markReady = db.dialogueSceneAudio.update({
           where: { id: row.id },
           data: {
             status: "ready",
@@ -533,9 +545,20 @@ export async function generateDialogueScenes(input: GenerateScenesInput): Promis
             providerMetadata: ({ ...(providerMetadata ?? {}), endpoint, contentSha256: contentSha256(audioBuffer), provenance: sceneProvenance(scene.lines as never) } as never),
             // First successful candidate is selected by default; operators can
             // re-pick among candidates before publication.
-            selected: !sceneReady,
+            selected: selectThis,
           },
         });
+        if (selectThis) {
+          await db.$transaction([
+            db.dialogueSceneAudio.updateMany({
+              where: { scriptId, sceneIndex: scene.sceneIndex, selected: true, id: { not: row.id } },
+              data: { selected: false },
+            }),
+            markReady,
+          ]);
+        } else {
+          await markReady;
+        }
         summary.candidatesGenerated++;
         sceneReady = true;
       } catch (err) {
@@ -583,7 +606,7 @@ export async function generateDialogueScenes(input: GenerateScenesInput): Promis
           `Partial performance is not a production outcome; the episode is failed rather than shipped cold.`
       );
     }
-    if (summary.failedScenes > 0) {
+    if (summary.failedScenes > 0 && !input.returnIncomplete) {
       const failed = summary.scenes.filter((s) => s.status !== "ready");
       throw new SceneGenerationError(
         "incomplete_scene_render",

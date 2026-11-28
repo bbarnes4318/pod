@@ -244,9 +244,17 @@ export async function withInFlightLock<T>(
   try {
     redis = opts.redis ?? (limiterStore() as LockRedis);
     // SET NX answers null when the key exists; map it so null means only "timed out".
-    const got = await withTimeout(Promise.resolve(redis.set(k, token, "PX", ttlMs, "NX")).then((r) => r ?? "EXISTS"), REDIS_OP_TIMEOUT_MS);
+    const pending = Promise.resolve(redis.set(k, token, "PX", ttlMs, "NX")).then((r) => r ?? "EXISTS");
+    const got = await withTimeout(pending, REDIS_OP_TIMEOUT_MS);
     if (got === "EXISTS") return { ok: false, reason: "busy" };
-    if (got !== "OK") return { ok: false, reason: "unavailable" };
+    if (got !== "OK") {
+      // A timed-out SET is usually still queued and lands once Redis answers
+      // again, taking the lock with a token nobody holds and locking the action
+      // out for the whole ttl. Release it the moment it lands.
+      const r = redis;
+      void pending.then((late) => { if (late === "OK") return r.eval(RELEASE_LUA, 1, k, token); }).catch(() => {});
+      return { ok: false, reason: "unavailable" };
+    }
   } catch {
     return { ok: false, reason: "unavailable" };
   }

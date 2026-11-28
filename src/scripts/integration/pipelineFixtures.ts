@@ -86,14 +86,18 @@ const wordCount = (s: string) => s.trim().split(/\s+/).filter(Boolean).length;
 // ---------------------------------------------------------------- turn plans
 
 /** Two topics: cold_open, intro(1), topic(2), transition(3), topic(4), closing(5).
- *  The proven seven-role fixture plan: runs <=3, threes 2/14, pairs 50%,
- *  alternation 54%, 13/12 turns. */
+ *  37 turns + the 4-line cold open = 41 lines: the fact-check hard-fails any
+ *  script under 40 lines (factCheckService's structural rule), so the plan must
+ *  clear it. Plan rhythm (scriptCreativePipeline's turn-plan validator): runs
+ *  <=3, threes 3/20 (limit 4), modal run 55% (limit 70%), alternation 52.8%
+ *  (limit 55%). With the cold open: alternation 57.5% (invariant ceiling 65%),
+ *  23/18 lines. */
 const TWO_TOPIC_SPEC: Array<[0 | 1, number]> = [
   [0, 1], [0, 1], [1, 1], [1, 1],
-  [0, 2], [0, 2], [0, 2], [1, 2], [1, 2], [0, 2], [0, 2], [1, 2], [1, 2],
+  [0, 2], [0, 2], [0, 2], [1, 2], [1, 2], [0, 2], [1, 2], [1, 2], [0, 2], [0, 2], [1, 2], [0, 2], [0, 2], [0, 2], [1, 2], [1, 2],
   [0, 3],
-  [1, 4], [1, 4], [1, 4], [0, 4], [0, 4], [1, 4], [1, 4],
-  [0, 5], [1, 5], [0, 5], [1, 5],
+  [0, 4], [1, 4], [0, 4], [0, 4], [1, 4], [1, 4], [0, 4], [0, 4], [0, 4], [1, 4], [0, 4], [0, 4],
+  [1, 5], [1, 5], [0, 5], [1, 5],
 ];
 /** One topic: cold_open, intro(1), topic(2), closing(3). 22 turns, 11 runs:
  *  runs <=3, threes 2/11, pairs 7/11 (64%), alternation 10/21 (48%), 12/10 turns. */

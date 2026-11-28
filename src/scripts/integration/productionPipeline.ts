@@ -67,10 +67,12 @@ let failed = 0;
 const blocked = new Set<string>();
 async function step(engine: string, name: string, fn: () => Promise<void>, needs: string[] = []): Promise<boolean> {
   const label = `${engine}: ${name}`;
-  const missing = needs.find((n) => blocked.has(n));
+  // Keyed by engine: Sports and Business share step names ("11 edit one passage"),
+  // and a Sports failure must not block the Business step of the same name.
+  const missing = needs.find((n) => blocked.has(`${engine}: ${n}`));
   if (missing) {
     failed++;
-    blocked.add(name);
+    blocked.add(label);
     console.error(`  FAIL ${label}\n       not reached — "${missing}" failed`);
     return false;
   }
@@ -81,7 +83,7 @@ async function step(engine: string, name: string, fn: () => Promise<void>, needs
     return true;
   } catch (err) {
     failed++;
-    blocked.add(name);
+    blocked.add(label);
     console.error(`  FAIL ${label}\n       ${((err as Error).stack ?? String(err)).split("\n").slice(0, 4).join("\n       ")}`);
     return false;
   }
@@ -175,7 +177,7 @@ async function main() {
   async function sportsFlow() {
     const E = "sports";
     fx.resetFixtureText();
-    process.env.TTS_RENDER_MODE = "legacy_line";
+    process.env.TTS_RENDER_MODE = "auto"; // scene rendering: the only production voice mode (renderModePolicy)
     let podcastId = "", hostA: any, hostB: any, topicIds: string[] = [], episodeId = "", scriptId = "";
     let brief: any = null;
     const objective = `Settle who made the Kelce and Brady calls for Chiefs and Bills fans ${TAG}`;
@@ -286,14 +288,16 @@ async function main() {
       assertBriefReachedWriters(fx, scriptCallsFrom, objective);
     }, ["7 generate the script through the real pipeline"]);
 
-    // Recovery fixture: the first paid voice call of the run fails.
+    // Recovery fixture: the first three paid voice calls of the run fail. They
+    // are all three best-of-N takes of the cold open (scene 0), so that scene
+    // fails outright and the in-stage retry has to render it again.
     let fishMark = 0;
     await step(E, "8 run factual verification (after the owner approves)", async () => {
       const { approveEpisodeLatestScript } = await import("../../lib/services/scriptApproval");
       const { queueFactCheckJob } = await import("../../lib/queue/podcastQueue");
       const ok = await approveEpisodeLatestScript(episodeId);
       assert.ok(ok.success, JSON.stringify(ok));
-      fx.fishFaults.failNext = 1;
+      fx.fishFaults.failNext = 3;
       fishMark = fx.fishCalls.length;
       const since = new Date();
       await queueFactCheckJob({ scriptId });
@@ -303,27 +307,47 @@ async function main() {
     }, ["7 generate the script through the real pipeline"]);
 
     let lineCount = 0;
-    await step(E, "9 produce dialogue audio with fixture TTS (one provider error, then resume)", async () => {
-      const { queueTtsSegmentGenerationJob } = await import("../../lib/queue/podcastQueue");
-      const first = await waitJob(db, "tts:generate-segments", scriptId, startedAt);
-      assert.equal(first.status, "completed_with_errors", `first voicing run: ${first.status}`);
+    /** Selected ready takes: exactly one per planned scene, covering every line once. */
+    const assertOneTakePerScene = async () => {
       const s = await db.script.findUniqueOrThrow({ where: { id: scriptId } });
-      lineCount = ((s.content as any).segments ?? []).flatMap((x: any) => x.lines).length;
-      const firstRun = fx.fishCalls.slice(fishMark);
-      assert.equal(firstRun.filter((c) => !c.ok).length, 1, "exactly one injected failure");
-      // RECOVERY: the operator's "retry voices" — not forced, so voiced lines are kept.
+      const lineIdx = ((s.content as any).segments ?? []).flatMap((x: any) => x.lines).map((l: any) => l.lineIndex as number).sort((x: number, y: number) => x - y);
+      const sel = await (db as any).dialogueSceneAudio.findMany({ where: { scriptId, selected: true, status: "ready" } });
+      assert.equal(new Set(sel.map((r: any) => r.sceneIndex)).size, sel.length, "one selected take per scene");
+      const covered = sel.flatMap((r: any) => r.lineIndexes as number[]).sort((x: number, y: number) => x - y);
+      assert.deepEqual(covered, lineIdx, "the selected takes cover every line exactly once");
+      return lineIdx.length;
+    };
+    await step(E, "9 voice every scene with fixture Fish (one scene fails outright; only it is rendered again)", async () => {
+      const { queueTtsSegmentGenerationJob } = await import("../../lib/queue/podcastQueue");
+      const first = await waitJob(db, "tts:generate-segments", scriptId, startedAt, 240_000);
+      assert.equal(first.status, "completed", `first voicing run: ${first.status} ${JSON.stringify(first.output).slice(0, 300)}`);
+      assert.equal((await db.episode.findUniqueOrThrow({ where: { id: episodeId } }) as any).ttsRenderMode, "scene", "scene rendering is the production mode");
+      const run = fx.fishCalls.slice(fishMark);
+      assert.ok(run.every((c) => c.scene), "every paid call was a scene render");
+      const failedCalls = run.filter((c) => !c.ok);
+      assert.equal(failedCalls.length, 3, "the three injected failures");
+      assert.equal(new Set(failedCalls.map((c) => c.text)).size, 1, "all three were takes of one scene");
+      // One row per render attempt: the failed scene has its failed attempt and
+      // its retry; every other scene was rendered once, never paid for again.
+      const rows = await (db as any).dialogueSceneAudio.findMany({ where: { scriptId }, select: { sceneIndex: true, status: true } });
+      const failedRows = rows.filter((r: any) => r.status === "failed");
+      assert.equal(failedRows.length, 1, `one failed scene attempt, got ${failedRows.length}`);
+      for (const idx of new Set<number>(rows.map((r: any) => r.sceneIndex))) {
+        const n = rows.filter((r: any) => r.sceneIndex === idx).length;
+        assert.equal(n, idx === failedRows[0].sceneIndex ? 2 : 1, `scene ${idx} was rendered ${n} time(s)`);
+      }
+      assert.ok(run.some((c) => c.ok && c.text === failedCalls[0].text), "the failed scene was rendered successfully on retry");
+      lineCount = await assertOneTakePerScene();
+      // The operator's "retry voices" after a complete run pays for nothing.
+      await settle(db, episodeId);
       const mark = fx.fishCalls.length;
       const since = new Date();
       await queueTtsSegmentGenerationJob({ scriptId });
-      const second = await waitJob(db, "tts:generate-segments", scriptId, since);
-      assert.equal(second.status, "completed", JSON.stringify(second.output).slice(0, 400));
-      const resumed = fx.fishCalls.slice(mark);
-      assert.equal(resumed.length, 1, `resume re-voiced ${resumed.length} line(s); only the failed one may be paid for again`);
-      const okTexts = fx.fishCalls.slice(fishMark).filter((c) => c.ok).map((c) => c.text);
-      assert.equal(new Set(okTexts).size, okTexts.length, "no line was synthesized twice");
-      assert.equal(okTexts.length, lineCount, "every line voiced exactly once");
-      const segs = await (db as any).audioSegment.count({ where: { scriptId, status: "ready" } });
-      assert.equal(segs, lineCount);
+      const again = await waitJob(db, "tts:generate-segments", scriptId, since, 240_000);
+      assert.equal(again.status, "completed", JSON.stringify(again.output).slice(0, 400));
+      assert.equal(fx.fishCalls.length, mark, `a retry after a complete run made ${fx.fishCalls.length - mark} paid call(s)`);
+      assert.equal((again.output as any).reusedScenes, (again.output as any).sceneCount, "every scene reused");
+      await settle(db, episodeId);
     }, ["8 run factual verification (after the owner approves)"]);
 
     await step(E, "10 stitch the audio for real with ffmpeg", async () => {
@@ -334,7 +358,7 @@ async function main() {
       assert.ok(fileForUrl(ep.audioUrl!) && fs.statSync(fileForUrl(ep.audioUrl!)!).size > 10_000, "master file exists on disk");
       assert.ok((ep.durationSeconds ?? 0) > 30, `duration ${ep.durationSeconds}`);
       await waitFor("content assets", async () => (await db.episode.findUniqueOrThrow({ where: { id: episodeId } })).status === "content_ready", 180_000);
-    }, ["9 produce dialogue audio with fixture TTS (one provider error, then resume)"]);
+    }, ["9 voice every scene with fixture Fish (one scene fails outright; only it is rendered again)"]);
 
     await step(E, "10a worker recovery: an interrupted stitch is released and re-run with no paid TTS", async () => {
       const { queueFinalAudioStitchJob } = await import("../../lib/queue/podcastQueue");
@@ -372,7 +396,11 @@ async function main() {
 
     await step(E, "12 the affected audio and the master are now stale", async () => {
       const { staleAudioLineIndexes, validateEpisodeForRss } = await import("../../lib/services/rssPublishingService");
-      assert.deepEqual(await staleAudioLineIndexes(scriptId), [editedLine]);
+      // Scene mode: the one stale scene is the one that performs the edited line.
+      const holder = (await (db as any).dialogueSceneAudio.findMany({ where: { scriptId, selected: true, status: "ready" } }))
+        .find((r: any) => (r.lineIndexes as number[]).includes(editedLine));
+      assert.ok(holder, "a selected scene performs the edited line");
+      assert.deepEqual(await staleAudioLineIndexes(scriptId), [holder.firstLineIndex], "exactly that scene is stale");
       const v = await validateEpisodeForRss(scriptId, "prepare");
       assert.equal(v.eligible, false, "release gate must refuse a stale master");
       assert.ok(v.errorReasons.length > 0);
@@ -388,7 +416,7 @@ async function main() {
       assert.equal((log.output as any).finalStatus, "passed", JSON.stringify(log.output).slice(0, 400));
     }, ["12 the affected audio and the master are now stale"]);
 
-    await step(E, "14 regenerate only the affected recording", async () => {
+    await step(E, "14 regenerate only the affected scene", async () => {
       const { queueLineAudioRegenJob } = await import("../../lib/queue/podcastQueue");
       const { staleAudioLineIndexes } = await import("../../lib/services/rssPublishingService");
       await settle(db, episodeId);
@@ -398,9 +426,9 @@ async function main() {
         await waitJob(db, "audio:regenerate-line", scriptId, since, 240_000);
       }
       assert.deepEqual(await staleAudioLineIndexes(scriptId), []);
-      const paid = fx.fishCalls.slice(mark13);
-      assert.equal(paid.length, 1, `${paid.length} paid TTS call(s); only the edited line may be re-voiced`);
-      assert.ok(paid[0].text.includes("bullpen is the whole story"), "the re-voiced text is the edit");
+      const paid = fx.fishCalls.slice(mark13).filter((c) => c.ok);
+      assert.ok(paid.length >= 1 && paid.every((c) => c.text.includes("bullpen is the whole story")), `${paid.length} paid call(s); only the edited scene (and its best-of-N takes) may be re-rendered`);
+      assert.equal(await assertOneTakePerScene(), lineCount, "line count unchanged by the edit");
     }, ["13 re-verify the script"]);
 
     await step(E, "15 produce a new master", async () => {
@@ -412,7 +440,7 @@ async function main() {
       assert.ok(!v.errorReasons.some((r: string) => /mix|master|audio/i.test(r)), `master still stale: ${v.errorReasons.join(" | ")}`);
       assert.ok(fileForUrl(ep.audioUrl!), "new master on disk");
       assert.ok(ep.audioUrl !== masterBefore || (ep.updatedAt > startedAt), "master was re-rendered");
-    }, ["14 regenerate only the affected recording"]);
+    }, ["14 regenerate only the affected scene"]);
 
     await step(E, "16 pass the authoritative release gate and publish", async () => {
       await releaseAndPublish(db, episodeId, scriptId);

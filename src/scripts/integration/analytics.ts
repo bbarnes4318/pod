@@ -84,7 +84,8 @@ function expectedFor(eps: Ep[], evs: Ev[], daysArg: number) {
 }
 
 function eq(actual: unknown, expected: unknown, what: string) {
-  const a = JSON.stringify(actual), e = JSON.stringify(expected);
+  // String(): JSON.stringify(undefined) is undefined, which must report, not crash.
+  const a = String(JSON.stringify(actual)), e = String(JSON.stringify(expected));
   if (a !== e) throw new Error(`${what}: expected ${e.slice(0, 600)} got ${a.slice(0, 600)}`);
 }
 
@@ -238,11 +239,15 @@ async function main() {
       const edge = [mk(start, "in"), mk(start - 1, "out")];
       const before = await getOwnerAnalytics(A, { days });
       await insert(edge);
-      const after = await getOwnerAnalytics(A, { days });
-      eq(after.totalPlays - before.totalPlays, 1, "only the in-window edge event counts");
-      eq(after.daily[0].plays - before.daily[0].plays, 1, "lands in the first daily bucket");
-      eq(after.byCountry.find((c) => c.country === "NO")?.count, 1, "country NO counted once");
-      await client.playEvent.deleteMany({ where: { clientHash: { in: edge.map((e) => e.clientHash) } } });
+      try {
+        const after = await getOwnerAnalytics(A, { days });
+        eq(after.totalPlays - before.totalPlays, 1, "only the in-window edge event counts");
+        eq(after.daily[0].plays - before.daily[0].plays, 1, "lands in the first daily bucket");
+        // byApp is uncapped; byCountry is top 12 and A already has 15 countries, so a count-1 country is cut there.
+        eq(after.byApp.find((c) => c.app === "Edge")?.count, 1, "app Edge counted once");
+      } finally {
+        await client.playEvent.deleteMany({ where: { clientHash: { in: edge.map((e) => e.clientHash) } } });
+      }
     });
 
     await check("days is clamped to [7, 365]", async () => {
@@ -279,8 +284,10 @@ async function main() {
       try {
         const a = await getOwnerAnalytics(A, { days: 30 });
         const b = await getOwnerAnalytics(B, { days: 30 });
-        eq(a.byCountry.find((c) => c.country === "NZ")?.count, 1, "A sees it");
-        eq(b.byCountry.find((c) => c.country === "NZ"), undefined, "B does not");
+        // byApp, not byCountry: A's byCountry is cut to the top 12 of 15 countries, so a count-1 row never shows there.
+        eq(a.byApp.find((c) => c.app === "Stray")?.count, 1, "A sees it");
+        eq(b.byApp.find((c) => c.app === "Stray"), undefined, "B does not");
+        eq(b.byCountry.find((c) => c.country === "NZ"), undefined, "B does not (country)");
       } finally {
         await client.playEvent.deleteMany({ where: { clientHash: row.clientHash } });
       }
