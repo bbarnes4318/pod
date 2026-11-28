@@ -55,7 +55,7 @@ on `localhost:6379` for the Playwright dev server.
 | Known reds via tsx directly: `testScriptQueueTracking`, `test:business-engine`, `test:honest-controls` (D-04), `test:resource-protection` | `143fa95` | `8 passed, 0 failed` · `96 passed, 0 failed` · `9 passed, 0 failed` · `27 passed, 0 failed` |
 | Playwright, every suite except screenshots, 3 widths — run 1 | `f1c718d` | `376 passed, 0 failed, 230 skipped` |
 | Playwright, same — run 2 | `f1c718d` | `376 passed, 0 failed, 230 skipped` |
-| Playwright, same — run 3, final head (after the layout fixes) | `086a191` | PW_FINAL |
+| Playwright, same — run 3, final head (after the layout fixes) | `086a191` | `376 passed, 0 failed, 230 skipped` |
 | Re-run after layout fixes: studio-rundown, studio-chrome, studio-acceptance, executive-producer, studio-a11y, show-format | `086a191` tree | `197 passed, 0 failed, 64 skipped` |
 | axe (`studio-a11y`: 17 routes × charcoal + light × 3 widths) | every run above | `102 passed, 0 failed` (no serious/critical violations) |
 | Screenshots, every Studio route at 1920/1440/1280/768/390 in charcoal **and** light, plus states (`docs/ux-audit/final-acceptance/`) | `086a191` tree | `202 passed, 13 skipped` (states that don't exist at a width); after fixes no capture wider than its viewport |
