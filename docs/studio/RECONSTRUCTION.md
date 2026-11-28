@@ -15,9 +15,12 @@ marker describes a branch or PR at the time it was written; where it says
 
 ### Authoritative acceptance matrix
 
-Base: `main` @ `73e4195` (#178), merged into branch `studio/final-acceptance`
-(Part 6, draft PR #179) as `143fa95`. #178 landed on `main` after this branch
-was cut from `22056cd`; it already fixed the Playwright reds listed further down.
+Base: `main` @ `4d027a2` (#179, Part 6, squash-merged as these checks
+started). The checks below ran on branch `studio/final-acceptance` after merging
+`main` @ `73e4195` (#178) into it as `143fa95`, whose tree is **identical** to
+`4d027a2`; `main` was then merged into the branch again with no content change.
+The commits named below are on the branch. #178 had already fixed the
+Playwright reds listed further down.
 
 Legend — **Impl** = code exists · **Unit** = tsx unit/source checks ran and
 passed · **DB** = ran against real PostgreSQL · **Browser** = Playwright ran ·
@@ -48,7 +51,7 @@ on `localhost:6379` for the Playwright dev server.
 | What | Commit | Result line |
 | --- | --- | --- |
 | `bash scripts/ci/run.sh full` (incl. `resource-protection`, migrate-from-empty, all integration suites, production build, Docker image built and booted) | `143fa95` | `full: PASS  50 passed, 0 failed, 0 blocked` (exit 0) |
-| `bash scripts/ci/run.sh full`, final head | `086a191` | CI_FINAL |
+| `bash scripts/ci/run.sh full`, final head | `086a191` | `full: PASS  50 passed, 0 failed, 0 blocked` (exit 0) |
 | Known reds via tsx directly: `testScriptQueueTracking`, `test:business-engine`, `test:honest-controls` (D-04), `test:resource-protection` | `143fa95` | `8 passed, 0 failed` · `96 passed, 0 failed` · `9 passed, 0 failed` · `27 passed, 0 failed` |
 | Playwright, every suite except screenshots, 3 widths — run 1 | `f1c718d` | `376 passed, 0 failed, 230 skipped` |
 | Playwright, same — run 2 | `f1c718d` | `376 passed, 0 failed, 230 skipped` |
