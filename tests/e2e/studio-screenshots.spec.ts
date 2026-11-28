@@ -14,7 +14,7 @@
 //
 // Three groups:
 //   · every route at 1920 / 1440 / 1280 / 768 / 390 in the default charcoal theme
-//   · every route at 1440 in the light theme                (`-1440-light`)
+//   · every route at the same five widths in the light theme (`-<width>-light`)
 //   · the states a route screenshot cannot show: collapsed rail, the activity
 //     menu, the phone drawer, the palette, the player dock    (`state-…`)
 //
@@ -207,18 +207,20 @@ test.describe(`Studio screenshots — ${PHASE}`, () => {
 });
 
 test.describe(`Studio screenshots, light theme — ${PHASE}`, () => {
-  test.beforeEach(async ({ context, baseURL }, testInfo) => {
-    test.skip(testInfo.project.name !== "desktop", "the light theme is captured at 1440 only");
+  test.beforeEach(async ({ context, baseURL }) => {
+    // Every audit width, like charcoal: a light-theme defect at 390 or 1920 is
+    // as real as one at 1440.
     await serveAudio({ context });
     await context.addCookies([{ name: "tm_theme", value: "light", url: baseURL! }]);
   });
 
   for (const route of ROUTES) {
-    test(`${route.slug} (light)`, async ({ page }) => {
+    test(`${route.slug} (light)`, async ({ page }, testInfo) => {
+      const width = testInfo.project.use.viewport?.width ?? 0;
       await page.goto(route.url, { waitUntil: "domcontentloaded" });
       await settle(page);
       await expect(page.locator(".studioShell")).toHaveAttribute("data-theme", "light");
-      await shoot(page, `${route.slug}-1440-light`);
+      await shoot(page, `${route.slug}-${width}-light`);
     });
   }
 });
