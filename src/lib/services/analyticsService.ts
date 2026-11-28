@@ -149,21 +149,22 @@ export async function getOwnerAnalytics(ownerId: string, opts?: { days?: number 
   };
   if (epIds.length === 0) return empty;
 
-  const events = await db.playEvent.findMany({
-    where: { episodeId: { in: epIds }, at: { gte: since } },
-    select: { episodeId: true, kind: true, source: true, country: true, appBucket: true, dayBucket: true },
-  });
-  // All-time count and first event per episode, aggregated in the database.
-  // This is what separates "nothing was ever recorded" from "zero this period".
-  const lifetime = await db.playEvent.groupBy({
-    by: ["episodeId"],
-    where: { episodeId: { in: epIds } },
-    _count: { _all: true },
-    _min: { at: true },
-  });
+  // Every breakdown is aggregated in the database: the work here is
+  // proportional to the number of groups (days, episodes, countries), not to
+  // the number of listens.
+  const where = { episodeId: { in: epIds }, at: { gte: since } };
+  const [byDayKind, byEpKind, byCountryRows, byAppRows, bySourceRows, lifetime] = await Promise.all([
+    db.playEvent.groupBy({ by: ["dayBucket", "kind"], where, _count: { _all: true } }),
+    db.playEvent.groupBy({ by: ["episodeId", "kind"], where, _count: { _all: true } }),
+    db.playEvent.groupBy({ by: ["country"], where, _count: { _all: true } }),
+    db.playEvent.groupBy({ by: ["appBucket"], where, _count: { _all: true } }),
+    db.playEvent.groupBy({ by: ["source"], where, _count: { _all: true } }),
+    // All-time count and first event per episode. This is what separates
+    // "nothing was ever recorded" from "zero this period".
+    db.playEvent.groupBy({ by: ["episodeId"], where: { episodeId: { in: epIds } }, _count: { _all: true }, _min: { at: true } }),
+  ]);
   const lifetimeById = new Map(lifetime.map((l) => [l.episodeId, l._count._all]));
   const firstAt = lifetime.map((l) => l._min.at).filter((d): d is Date => !!d).sort((a, b) => a.getTime() - b.getTime())[0] ?? null;
-  const sourceAgg = new Map<string, number>();
 
   // Daily series (fill every day in range so the chart has no gaps).
   const dailyMap = new Map<string, { downloads: number; plays: number }>();
@@ -171,26 +172,29 @@ export async function getOwnerAnalytics(ownerId: string, opts?: { days?: number 
     const d = new Date(Date.now() - i * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
     dailyMap.set(d, { downloads: 0, plays: 0 });
   }
-  const epAgg = new Map<string, { downloads: number; plays: number }>();
-  const countryAgg = new Map<string, number>();
-  const appAgg = new Map<string, number>();
   let totalDownloads = 0;
   let totalPlays = 0;
-
-  for (const ev of events) {
-    const isDl = ev.kind === "download";
-    if (isDl) totalDownloads++; else totalPlays++;
-    const day = dailyMap.get(ev.dayBucket);
-    if (day) { if (isDl) day.downloads++; else day.plays++; }
-    const ep = epAgg.get(ev.episodeId) ?? { downloads: 0, plays: 0 };
-    if (isDl) ep.downloads++; else ep.plays++;
-    epAgg.set(ev.episodeId, ep);
-    const c = ev.country || "Unknown";
-    countryAgg.set(c, (countryAgg.get(c) ?? 0) + 1);
-    sourceAgg.set(ev.source, (sourceAgg.get(ev.source) ?? 0) + 1);
-    const a = ev.appBucket || "Unknown";
-    appAgg.set(a, (appAgg.get(a) ?? 0) + 1);
+  for (const r of byDayKind) {
+    const n = r._count._all;
+    const isDl = r.kind === "download";
+    if (isDl) totalDownloads += n; else totalPlays += n;
+    const day = dailyMap.get(r.dayBucket);
+    if (day) { if (isDl) day.downloads += n; else day.plays += n; }
   }
+  const epAgg = new Map<string, { downloads: number; plays: number }>();
+  for (const r of byEpKind) {
+    const ep = epAgg.get(r.episodeId) ?? { downloads: 0, plays: 0 };
+    if (r.kind === "download") ep.downloads += r._count._all; else ep.plays += r._count._all;
+    epAgg.set(r.episodeId, ep);
+  }
+  const tally = (rows: { _count: { _all: number } }[], key: (r: any) => string | null) => {
+    const m = new Map<string, number>();
+    for (const r of rows) { const k = key(r) || "Unknown"; m.set(k, (m.get(k) ?? 0) + r._count._all); }
+    return m;
+  };
+  const countryAgg = tally(byCountryRows, (r) => r.country);
+  const appAgg = tally(byAppRows, (r) => r.appBucket);
+  const sourceAgg = tally(bySourceRows, (r) => r.source);
 
   return {
     totalDownloads,
