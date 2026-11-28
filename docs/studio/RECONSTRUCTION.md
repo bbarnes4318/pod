@@ -9,7 +9,111 @@ every milestone. Continue from here; do not restart the design.
 
 ## 0. Current status (2026-11-28) — read this first
 
-### Part 5 — final polish (branch `feat/final-polish-acceptance`, from `main` @ `86ee0f3`)
+**This section is the only current status.** Everything below the "Historical"
+marker describes a branch or PR at the time it was written; where it says
+"open", "draft" or "not merged", that was then. All of #160–#177 are merged.
+
+### Authoritative acceptance matrix
+
+Base: `main` @ `22056cd` (#177). Branch `studio/final-acceptance` adds Part 6
+(below). Verified commit for the checks in this table: the head of that branch.
+
+Legend — **Impl** = code exists · **Unit** = tsx unit/source checks ran and
+passed · **DB** = ran against real PostgreSQL · **Browser** = Playwright ran ·
+**Live** = real model/voice provider called. "—" means not run.
+
+| Capability | Impl | Unit | DB | Browser | Live |
+| --- | --- | --- | --- | --- | --- |
+| Release integrity (immutable audio, script lock, publish gate) | yes | 54/54 | 19/19 (cloud, on #171 branch, before #173–#177) | 21 passed (cloud, same branch) | — |
+| AI Executive Producer (draft, per-section, deterministic fallback, saved with episode) | yes | pass | — | — | — |
+| Chemistry audition (write, voice, recover failed lines, cast onto show) | yes | 28/28 | — | — | — |
+| Scene-aware audio workspace (waveform, measurements per render, render history, stale lines) | yes | 14/14 | — | — | — |
+| Paid-call protection (Part 6: fail closed, owned locks, every paid action metered) | yes | 27/27 | — | — | — |
+| Analytics aggregated in the database (Part 6) | yes | tsc only | — | — | — |
+| Audio library server-side pagination | **no** (client filtering, 40-row reveal) | — | — | — | — |
+| Quick Start sound/team recommendations, distinct creation modes, mobile pass | **no** | — | — | — | — |
+| Research / Rundown tied to the approved brief | partial (brief shown on episode; Rundown does not yet render it) | — | — | — | — |
+
+Full CI (`fast` / `full`), migration from empty, migration adoption, production
+build, Docker build, web + worker boot, health/readiness, all Playwright suites,
+accessibility in both themes, screenshots at five widths, and fixture
+end-to-end runs: **none were run on `main` after #173–#177.** The last full CI
+was before them (`44 passed, 2 failed`, cloud session, `386650f`). Standing rule
+1 forbids running them on the owner's machine; they need the server or a cloud
+session.
+
+Known red, not yet fixed (from the last cloud runs, before #177):
+`script-queue-tracking` 1 failure, `business-engine` 1 failure,
+`testHonestControls` D-04 ×2, Playwright `studio-chrome` "first interactive
+control within 160px" ×3 widths and `sound-branding` "Test 51", plus 5 flaky
+tests in those two suites (the "440 passed, 8 failed" run).
+
+### Part 6 — final acceptance (branch `studio/final-acceptance`, from `main` @ `22056cd`)
+
+**Checks run: `tsc --noEmit` (clean) and tsx unit checks, on the owner's
+machine, no database, no Redis, no browser, no live provider.**
+CI: pending, to be run on the server.
+
+| Area | What changed | Checks run |
+| --- | --- | --- |
+| Paid calls fail closed | `lib/rateLimit.ts` now has two policies. Admin limits still fail open. Every **paid** kind (`PAID_KINDS`) fails closed: if Redis can't answer within 1s, the call is refused with "AI generation is briefly unavailable… nothing was charged". No request hangs. Free fallbacks (the deterministic brief) are never metered, so they keep working. | `test:resource-protection` |
+| Lock correctness | `withInFlightLock`: unique token per acquisition; release and renewal are atomic Lua compare-and-act, so an expired holder can never delete a newer lock; renewed every ttl/3 while the call runs (cap 10 min), then expires on its own; Redis timeout/throw = refuse, never run; shared across web instances (Redis). Returns `{ok}` / `{reason: "busy"\|"unavailable"}`. | expiry, renewal, dead-process recovery, concurrency, retry-after-error all tested |
+| Cost coverage | Metered before the provider call: brief drafts, audition writing, audition voicing (**per character**), Quick Start (+ one in flight), passage revision (+ one in flight), whole-script regeneration, table reads / line re-voice / stale-line re-voice (**per line**), voice previews (**per character**, text capped at 500), voice design takes, voice save/clone (+ one in flight per host). Limits in `ADMIN_RATE_LIMITS`. Episode production stays capped by the plan's monthly episode count (unchanged). | source checks assert each action charges before its provider call |
+| E2E harness | With `E2E_TEST_MODE=1` the limiter uses an in-process store, because the Playwright harness may run without Redis and paid calls now fail closed. Production never uses it. | — |
+| Analytics | `getOwnerAnalytics` aggregates daily/episode/country/app/source with `groupBy` in the database, so work scales with groups, not listens. Output shape unchanged. | tsc only; no analytics DB test exists |
+
+Idempotency: duplicate submissions are blocked by the in-flight lock; a retry
+after a finished call runs again and is charged again (no result cache — the
+results are large audio data URLs). Quota is not refunded when the provider
+fails.
+
+### What the owner must do after merging Part 6
+
+Nothing to do after merging. No migration, no new environment variable. One
+behaviour change to know: if Redis is down, paid AI buttons now show "briefly
+unavailable" instead of running unmetered.
+
+### Deployment contract (read-only review, not executed)
+
+- Migration `20261127000000_episode_editorial_brief` (from #174) has its
+  checkpoint in `migrationCheckpoints.ts`. Confirm it applied: Coolify →
+  take-machine-web → **Terminal** → `npx prisma migrate status` → expect
+  "Database schema is up to date!". If it lists that migration as pending,
+  paste the output back before running `npx prisma migrate deploy`.
+- Redis: now required for paid AI actions (they refuse without it). Already
+  required by the worker queue.
+- Waveform CORS: masters are public-bucket URLs. If the waveform says
+  "Waveform unavailable", add this bucket CORS rule (narrowest):
+  `[{"AllowedOrigins":["https://podcast.hopwhistle.com"],"AllowedMethods":["GET","HEAD"],"AllowedHeaders":["Range"],"MaxAgeSeconds":3600}]`.
+  Not verified against the real bucket. Playback works without it.
+- Rollback: revert the merge commit on `main`; Coolify redeploys web and
+  worker. Part 6 has no schema change, so rollback needs no database step.
+
+### What is still to do (in order), and where
+
+1. **Server / cloud session:** `bash scripts/ci/run.sh full`; fix the known
+   reds above; run every Playwright suite twice; write the Executive Producer,
+   Chemistry Audition and Audio Workspace specs (the E2E store above makes paid
+   actions deterministic there); screenshots at 1920/1440/1280/768/390 in both
+   themes; fixture end-to-end Sports and Business runs.
+2. Audio library server-side pagination (move the filter in
+   `AudioLibrary.tsx` into the server action and page there).
+3. P4 polish: Quick Start sound/team recommendations, Rundown showing the
+   approved brief, distinct AI/Guided/Manual modes, mobile fixes found in the
+   screenshot pass.
+4. Live provider acceptance — needs an authorised budget. Rough cost of one
+   pass: one Sports and one Business episode (Opus script + Sonnet stages +
+   Fish voicing of ~15 min each) plus one audition and one brief: a few
+   dollars in model calls and roughly 25k–30k Fish characters. Measure from
+   the per-stage cost ledger on the first run rather than trusting this guess.
+
+---
+
+## Historical (before Part 6)
+
+### Part 5 and earlier
+
+#### Part 5 — final polish (merged as #177)
 
 #173–#176 are merged; `main` = `86ee0f3`. This branch fixes defects found in
 them. The table's "Checks run" column is what ran on the owner's machine

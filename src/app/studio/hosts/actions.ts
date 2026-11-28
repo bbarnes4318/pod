@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { currentUser } from "@/lib/currentUser";
+import { chargePaidCall, lockRefusal, withInFlightLock } from "@/lib/rateLimit";
 import { getTTSProvider } from "@/lib/providers/tts/factory";
 import { isVoiceIdValidForProvider } from "@/lib/providers/tts/voiceResolution";
 import { isTtsProviderId } from "@/lib/providers/tts/providerIds";
@@ -244,9 +245,14 @@ export async function auditionHostVoice(input: {
     }
   }
 
+  const text = (input.line?.trim() || preview.line).slice(0, 500);
+  const user = await currentUser();
+  if (!user) return { success: false as const, error: "Please sign in to manage hosts." };
+  const refused = await chargePaidCall("voicePreview", user.id, text.length);
+  if (refused) return { success: false as const, error: refused };
   try {
     const result = await getTTSProvider(provider).synthesizeSpeech({
-      text: input.line?.trim() || preview.line,
+      text,
       voiceId,
       speakerName: input.name,
       tone: preview.tone,
@@ -276,8 +282,11 @@ export async function designHostVoice(input: {
   previewText?: string;
   speed?: number;
 }) {
-  const gate = await requireSignedIn();
-  if (gate) return gate;
+  const user = await currentUser();
+  if (!user) return { success: false as const, error: "Please sign in to manage hosts." };
+  // No in-flight lock: the designer deliberately fires three takes at once. Each take is charged.
+  const refused = await chargePaidCall("voiceDesign", user.id);
+  if (refused) return { success: false as const, error: refused };
   try {
     const candidates = await designFishVoice({
       instruction: input.instruction,
@@ -311,9 +320,18 @@ export async function saveDesignedHostVoice(hostId: string, input: {
 }) {
   const owned = await requireOwnedHost(hostId);
   if (!owned.ok) return { success: false as const, error: owned.error };
+  const run = await withInFlightLock(`voice-model:${hostId}`, 120_000, async () => {
+    const refused = await chargePaidCall("voiceModel", owned.user.id);
+    if (refused) return { success: false as const, error: refused };
+    return saveDesigned(hostId, owned.host.name, input);
+  });
+  return run.ok ? run.value : { success: false as const, error: lockRefusal(run.reason, "This voice is already being saved. Wait for it to finish.") };
+}
+
+async function saveDesigned(hostId: string, hostName: string, input: Parameters<typeof saveDesignedHostVoice>[1]) {
   try {
     const voice = await createFishVoiceModel({
-      title: input.title || `${owned.host.name} designed voice`,
+      title: input.title || `${hostName} designed voice`,
       description: `Designed in Host Studio. ${input.instruction || ""}`.slice(0, 1000),
       sourceTag: "voice-design",
       samples: [{
@@ -362,6 +380,15 @@ export async function cloneHostVoice(hostId: string, formData: FormData) {
   if (String(formData.get("consent") || "") !== "true") {
     return { success: false as const, error: "Confirm that you own this voice or have written permission to clone it." };
   }
+  const run = await withInFlightLock(`voice-model:${hostId}`, 120_000, async () => {
+    const refused = await chargePaidCall("voiceModel", owned.user.id);
+    if (refused) return { success: false as const, error: refused };
+    return cloneVoice(hostId, owned.host.name, formData);
+  });
+  return run.ok ? run.value : { success: false as const, error: lockRefusal(run.reason, "This voice is already being created. Wait for it to finish.") };
+}
+
+async function cloneVoice(hostId: string, hostName: string, formData: FormData) {
   try {
     const files = formData.getAll("voiceSamples").filter((item): item is File => item instanceof File && item.size > 0);
     const transcript = String(formData.get("transcript") || "").trim();
@@ -373,7 +400,7 @@ export async function cloneHostVoice(hostId: string, formData: FormData) {
       transcript: transcript || undefined,
     })));
     const voice = await createFishVoiceModel({
-      title: String(formData.get("title") || `${owned.host.name} voice`),
+      title: String(formData.get("title") || `${hostName} voice`),
       description: "Private voice clone created through Host Studio with user attestation.",
       sourceTag: "authorized-clone",
       samples,

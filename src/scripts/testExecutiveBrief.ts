@@ -1,7 +1,6 @@
 // Executive brief: normalisation, fallback labelling, section merge, prompt block.
 // Pure. Run: npx tsx src/scripts/testExecutiveBrief.ts
 import { briefMismatches, briefPromptBlock, deterministicBrief, mergeSection, normalizeBrief, readBrief, validateBriefShape, type BriefContext } from "../lib/studio/executiveBrief";
-import { withInFlightLock } from "../lib/rateLimit";
 
 const assert = (c: unknown, m: string) => { if (!c) throw new Error(m); };
 const ctx: BriefContext = {
@@ -47,30 +46,7 @@ console.log("ok  executive brief self-check");
 }
 
 // ---- duplicate-request guard: a second concurrent call is refused, not charged ----
-void (async () => {
-  const store = new Map<string, string>();
-  const redis = {
-    set: async (k: string, v: string, _px: string, _ms: number, nx: string) => { if (nx === "NX" && store.has(k)) return null; store.set(k, v); return "OK"; },
-    del: async (k: string) => { store.delete(k); return 1; },
-  };
-  let calls = 0;
-  let release!: () => void;
-  const slow = () => new Promise<string>((r) => { calls++; release = () => r("done"); });
-  const first = withInFlightLock("t", 1000, slow, { redis });
-  await new Promise((r) => setTimeout(r, 5));
-  const second = await withInFlightLock("t", 1000, async () => { calls++; return "x"; }, { redis });
-  assert(second.busy === true && calls === 1, "second call while the first is in flight is refused without running");
-  release();
-  const firstDone = await first;
-  assert(!firstDone.busy && firstDone.value === "done", "first call completes");
-  await new Promise((r) => setTimeout(r, 5));
-  const third = await withInFlightLock("t", 1000, async () => "again", { redis });
-  assert(!third.busy && third.value === "again", "lock is released after the call finishes");
-  const broken = { set: async () => { throw new Error("down"); }, del: async () => 0 };
-  const degraded = await withInFlightLock("t", 1000, async () => "ran", { redis: broken });
-  assert(!degraded.busy && degraded.value === "ran", "an unreachable limiter never blocks the user");
-  console.log("ok  in-flight lock");
-})();
+// The in-flight lock and paid-call limits are covered by test:resource-protection.
 
 // ---- the approved brief reaches production (source checks: generation needs a model and a database) ----
 import fs from "node:fs";
@@ -94,9 +70,9 @@ import path from "node:path";
   const action = src("app/studio/create/producerActions.ts");
   assert(/getRoleLLMProvider\(ROLE\)/.test(action) && /roleHasRealProvider\(ROLE\)/.test(action) && /maxTokens: MAX_TOKENS/.test(action), "the brief uses role routing, checks availability, and caps tokens");
   assert(/deterministicBrief\(ctx\)/.test(action) && !/source: "model"[^\n]*deterministic/.test(action), "fallback is the deterministic brief, never labelled as model output");
-  assert(/withInFlightLock\(`brief:\$\{user\.id\}`/.test(action) && /consumeRateLimit\("briefDraft", user\.id\)[\s\S]{0,300}getRoleLLMProvider\(ROLE\)/.test(action), "brief drafting: one in flight per user, hourly limit counted before the model call");
+  assert(/withInFlightLock\(`brief:\$\{user\.id\}`/.test(action) && /chargePaidCall\("briefDraft", user\.id\)[\s\S]{0,300}getRoleLLMProvider\(ROLE\)/.test(action), "brief drafting: one in flight per user, hourly limit counted before the model call");
   const chem = src("app/studio/hosts/chemistryActions.ts");
   assert(/if \(wanted && !wanted\.has\(i\)\) continue;/.test(chem), "partial voicing can be recovered by re-voicing only the failed lines");
-  assert(/consumeRateLimit\("auditionWrite"/.test(chem) && /consumeRateLimit\("auditionVoice"/.test(chem) && /assertPremiumVoiceAllowed\(user\.id, engine\)/.test(chem) && (chem.match(/withInFlightLock\(/g) ?? []).length === 2, "auditions: per-user limits, one in flight, and the premium-voice plan rule on voicing");
+  assert(/chargePaidCall\("auditionWrite"/.test(chem) && /chargePaidCall\("auditionVoice", user\.id, Math\.max\(1, chars\)\)/.test(chem) && /assertPremiumVoiceAllowed\(user\.id, engine\)/.test(chem) && (chem.match(/withInFlightLock\(/g) ?? []).length === 2, "auditions: per-user limits, one in flight, and the premium-voice plan rule on voicing");
   console.log("ok  executive brief propagation (source checks)");
 }

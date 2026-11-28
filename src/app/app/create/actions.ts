@@ -8,6 +8,7 @@
 import { proposeRevision, flattenScriptLines, staleLineIndexes, MAX_PASSAGE_LINES, MAX_LINE_LEN } from "@/lib/services/passageRevision";
 import { buildQualityReport, loadQualityInput, type QualityReport } from "@/lib/services/qualityInspector";
 import { getRoleLLMProvider } from "@/lib/providers/llm/routing";
+import { chargePaidCall, lockRefusal, withInFlightLock } from "@/lib/rateLimit";
 import { reauditBusinessScript } from "@/lib/business/businessProduction";
 import { isBusinessPodcast } from "@/lib/business/intelligenceType";
 import { db } from "@/lib/db";
@@ -463,6 +464,8 @@ export async function regenerateEpisodeScript(
   if (!gate.ok) return gate.error;
   const toneStyle = tone === "spicier" ? "heated-debate" : tone === "calmer" ? "balanced-analysis" : undefined;
   const scriptStyle = opts?.scriptStyle ?? toneStyle;
+  const refused = await chargePaidCall("scriptRegenerate", gate.user.id);
+  if (refused) return { success: false as const, error: refused };
   try {
     const job = await queueScriptGenerationJob({
       episodeId,
@@ -549,6 +552,8 @@ export async function regenerateLineAudio(
     });
   }
 
+  const refused = await chargePaidCall("lineRevoice", gate.user.id);
+  if (refused) return { success: false as const, error: refused };
   try {
     const job = await queueLineAudioRegenJob({ scriptId: gate.scriptId, lineIndex });
     revalidatePath(`/studio/episodes/${episodeId}`);
@@ -570,6 +575,8 @@ export async function tableReadEpisode(episodeId: string, startLineIndex: number
   const start = Math.max(0, Math.min(startLineIndex, endLineIndex));
   const end = Math.max(startLineIndex, endLineIndex);
   if (end - start > 11) return { success: false as const, error: "Keep the table read to a dozen lines." };
+  const refused = await chargePaidCall("lineRevoice", gate.user.id, end - start + 1);
+  if (refused) return { success: false as const, error: refused };
   try {
     const job = await queueTtsSegmentGenerationJob({
       scriptId: gate.scriptId,
@@ -1076,7 +1083,12 @@ export async function proposePassageRevision(episodeId: string, startLineIndex: 
   } catch {
     return { ok: false as const, error: "No writing model is configured on this deployment. Edit the lines by hand." };
   }
-  return proposeRevision(llm, script.content, { startLineIndex: Number(startLineIndex), endLineIndex: Number(endLineIndex) }, instruction);
+  const run = await withInFlightLock(`passage:${gate.user.id}`, 90_000, async () => {
+    const refused = await chargePaidCall("passageRevision", gate.user.id);
+    if (refused) return { ok: false as const, error: refused };
+    return proposeRevision(llm, script.content, { startLineIndex: Number(startLineIndex), endLineIndex: Number(endLineIndex) }, instruction);
+  });
+  return run.ok ? run.value : { ok: false as const, error: lockRefusal(run.reason, "A revision is already being written. Wait for it to finish.") };
 }
 
 /**
@@ -1151,6 +1163,9 @@ export async function revoiceStaleLines(episodeId: string) {
   }
   const stale = await staleAudioLinesFor(gate.scriptId);
   const batch = stale.slice(0, MAX_PASSAGE_LINES);
+  if (!batch.length) return { success: true as const, queued: 0, remaining: 0 };
+  const refused = await chargePaidCall("lineRevoice", gate.user.id, batch.length);
+  if (refused) return { success: false as const, error: refused };
   try {
     for (const lineIndex of batch) await queueLineAudioRegenJob({ scriptId: gate.scriptId, lineIndex });
   } catch (err: any) {
