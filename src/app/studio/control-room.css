@@ -564,6 +564,18 @@ a.studioDockTitle:hover { text-decoration: underline; text-underline-offset: 3px
      sticky action bar at the bottom of the episode page, so it leaves here. */
   .studioTopbarActions .epTopAction { display: none; }
 }
+@media (min-width: 721px) and (max-width: 900px) {
+  /* Tablet: a page with several actions of its own (Hosts has three) plus the
+     activity lamp, New episode and the account menu were 3px wider than a
+     768px screen, pushing the account menu off the edge and the page title out
+     of the bar. With page actions present, the shell's New episode becomes the
+     same "+" it is on phones (its aria-label still says "Create a new episode"). */
+  .studioTopbarRight:has(.studioTopbarActions:not(:empty)) .studioGenerateLabel { display: none; }
+  .studioTopbarRight:has(.studioTopbarActions:not(:empty)) .studioGenerateBtn { padding: 0 9px; }
+  .studioTopbarActions button,
+  .studioTopbarActions .btnGhost,
+  .studioTopbarActions .btnPrimary { white-space: nowrap; }
+}
 @media (max-width: 720px) {
   /* The phone topbar now also carries the activity lamp, and page actions were
      pushing the title out of the bar and the document wider than the screen.

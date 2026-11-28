@@ -36,6 +36,7 @@ export const APPROACHES: { key: Approach; name: string; line: string; detail: st
 
 export function ApproachChooser({ value, onChange }: { value: Approach; onChange: (a: Approach) => void }) {
   return (
+    <div className="approachWrap">
     <div className="approachGrid" role="radiogroup" aria-label="How do you want to make this episode?">
       {APPROACHES.map((a) => (
         <button
@@ -47,6 +48,7 @@ export function ApproachChooser({ value, onChange }: { value: Approach; onChange
           <span className="approachDetail">{a.detail}</span>
         </button>
       ))}
+    </div>
     </div>
   );
 }
