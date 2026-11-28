@@ -1,6 +1,11 @@
 /* Episode creation: approach chooser, AI Producer and Guided panels.
    Tokens only (see studio.css); both themes. */
 .approachGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+/* Three across needs room: at 1280 with the summary rail the cards were ~125px
+   wide and every line broke after one or two words. Below that, stack them as
+   rows (the phone layout), keyed to the space the chooser actually has. */
+.approachWrap { container-type: inline-size; }
+@container (max-width: 520px) { .approachGrid { grid-template-columns: 1fr; } }
 .approachCard { display: flex; flex-direction: column; gap: 6px; text-align: left; padding: 16px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; color: var(--text); cursor: pointer; }
 .approachCard:hover { border-color: var(--border-strong, var(--text-subtle)); }
 .approachCard.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }

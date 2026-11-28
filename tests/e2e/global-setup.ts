@@ -30,9 +30,20 @@ const STATE_FILE = path.join(STATE_DIR, "state.json");
 const DB_FILE = path.join(STATE_DIR, "db.json");
 export const RUNTIME_FILE = path.join(STATE_DIR, "runtime.json");
 
+/** The calling shell minus anything that could reach a paid provider: API keys
+ *  and other credentials, provider base URLs, and any model/provider routing
+ *  override. The harness must never call a live LLM, TTS or research service,
+ *  even when the developer's shell (or a cloud container) has those set. */
+const SENSITIVE_ENV = /(^|_)(SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE_KEY|API_KEY|APIKEY|ACCESS_KEY|CREDENTIALS?)($|_)|^(ANTHROPIC|OPENAI|GOOGLE|GEMINI|NVIDIA|ZAI|FISH|ELEVENLABS|CARTESIA|BOSON|DEEPGRAM|AWS|S3|EPIDEMIC|SMTP)_|^LLM_|_LLM_|(_PROVIDER|_BASE_URL)$/;
+function scrubbedShellEnv(): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(process.env).filter(([k]) => !SENSITIVE_ENV.test(k))) as NodeJS.ProcessEnv;
+}
+
 function childEnv(dbUrl: string): NodeJS.ProcessEnv {
   return {
-    ...process.env,
+    ...scrubbedShellEnv(),
+    // Every model role resolves to the stub; voices default to the stub.
+    LLM_ROUTING_PROFILE: "legacy", LLM_ROUTING_PROFILE_LOCK: "1", LLM_PROVIDER: "stub", TTS_PROVIDER: "stub",
     DATABASE_URL: dbUrl,
     AUTH_SECRET, NEXTAUTH_SECRET: AUTH_SECRET,
     REDIS_URL: process.env.REDIS_URL || "redis://localhost:6379",

@@ -28,6 +28,8 @@ import {
   AUDITION_JSON_SCHEMA, AUDITION_STYLES, auditionShapeProblem, buildAuditionPrompt, normalizeScene, sceneFacts, subjectText,
   type AuditionHost, type AuditionScene, type AuditionStyleId, type AuditionSubjectId, type SceneFacts,
 } from "@/lib/talent/chemistryAudition";
+import { shouldStubAudition, takeAuditionVoiceFailures } from "@/lib/e2eSeam";
+import { e2eAuditionAudio, e2eAuditionRawScene } from "@/lib/talent/e2eAuditionStub";
 
 const ROLE = "script_movement" as const; // the dialogue writer
 const MAX_TOKENS = 2500;
@@ -61,7 +63,9 @@ async function writeFor(user: { id: string }, input: Parameters<typeof writeChem
   if (subject.length < 10) return { success: false, error: "Describe the subject in a sentence." };
   const loaded = await loadHosts(user.id, input.hostIds);
   if ("error" in loaded) return { success: false, error: loaded.error! };
-  if (!roleHasRealProvider(ROLE)) return { success: false, error: "No AI writer is set up on this deployment, so a chemistry audition can't be written. Voice previews on each host still work." };
+  // E2E harness only: a deterministic writer replaces the model (see e2eSeam).
+  const stubbed = shouldStubAudition();
+  if (!stubbed && !roleHasRealProvider(ROLE)) return { success: false, error: "No AI writer is set up on this deployment, so a chemistry audition can't be written. Voice previews on each host still work." };
 
   const hosts: AuditionHost[] = loaded.rows.map((h) => ({
     id: h.id, name: h.name, role: h.role, worldview: h.worldview, speakingStyle: h.speakingStyle,
@@ -71,17 +75,25 @@ async function writeFor(user: { id: string }, input: Parameters<typeof writeChem
   const ids = hosts.map((h) => h.id);
   const refused = await chargePaidCall("auditionWrite", user.id);
   if (refused) return { success: false, error: refused };
-  const llm = getRoleLLMProvider(ROLE);
   try {
-    const { systemPrompt, prompt } = buildAuditionPrompt(hosts, subject, input.style);
-    const raw = await llm.generateStructuredOutput({
-      systemPrompt, prompt,
-      jsonSchema: AUDITION_JSON_SCHEMA as unknown as Record<string, any>,
-      validate: (v) => auditionShapeProblem(v, ids),
-      temperature: 0.9,
-      maxTokens: MAX_TOKENS,
-    });
-    const scene = normalizeScene(raw, { hostIds: ids, subject, style: input.style, model: llm.name || null });
+    let raw: unknown;
+    let model: string | null;
+    if (stubbed) {
+      raw = e2eAuditionRawScene(hosts, subject, input.style);
+      model = "e2e fixture writer";
+    } else {
+      const llm = getRoleLLMProvider(ROLE);
+      const { systemPrompt, prompt } = buildAuditionPrompt(hosts, subject, input.style);
+      raw = await llm.generateStructuredOutput({
+        systemPrompt, prompt,
+        jsonSchema: AUDITION_JSON_SCHEMA as unknown as Record<string, unknown>,
+        validate: (v) => auditionShapeProblem(v, ids),
+        temperature: 0.9,
+        maxTokens: MAX_TOKENS,
+      });
+      model = llm.name || null;
+    }
+    const scene = normalizeScene(raw, { hostIds: ids, subject, style: input.style, model });
     if (auditionShapeProblem(scene, ids)) return { success: false, error: "The writer's scene didn't include every host enough times. Try again." };
     return { success: true, scene, facts: sceneFacts(scene) };
   } catch (err) {
@@ -134,7 +146,14 @@ async function voiceFor(user: { id: string }, scene: AuditionScene, onlyLines?: 
   const byId = new Map(loaded.rows.map((h) => [h.id, h]));
   const seat = new Map(ids.map((id, i) => [id, i]));
   const sceneEngine = engines.size === 1 ? [...engines][0] : null;
-  const tts = sceneEngine ? getTTSProvider(sceneEngine) : null;
+  // E2E harness only: deterministic audio replaces the voice engines (see e2eSeam).
+  const stubbed = shouldStubAudition();
+  const armedFailures = takeAuditionVoiceFailures();
+  if (stubbed && sceneEngine && providerSupportsSceneRendering(sceneEngine)) {
+    const buf = e2eAuditionAudio(clean.lines.length);
+    return { success: true, audio: { mode: "scene", audioDataUrl: `data:audio/wav;base64,${buf.toString("base64")}`, durationMs: 600, engine: `${sceneEngine} e2e-fixture` } };
+  }
+  const tts = sceneEngine && !stubbed ? getTTSProvider(sceneEngine) : null;
 
   // One performed scene: the engine hears the whole exchange, so turns, cut-ins and reactions connect.
   if (sceneEngine && tts && providerSupportsSceneRendering(sceneEngine) && isDialogueSceneProvider(tts)) {
@@ -177,6 +196,11 @@ async function voiceFor(user: { id: string }, scene: AuditionScene, onlyLines?: 
     if (wanted && !wanted.has(i)) continue;
     const h = byId.get(l.speakerHostId)!;
     try {
+      if (stubbed) {
+        if (armedFailures.has(i)) throw new Error("e2e: armed line failure");
+        clips.push({ lineIndex: i, audioDataUrl: `data:audio/wav;base64,${e2eAuditionAudio(i).toString("base64")}`, durationMs: 600 });
+        continue;
+      }
       const r = await getTTSProvider(h.ttsProvider).synthesizeSpeech({
         text: sanitizeForGenericTts(l.text), voiceId: h.ttsVoiceId, speakerName: h.name, tone: l.tone, energy: l.energy, isInterruption: l.isInterruption,
         previousText: clean.lines[i - 1]?.text, nextText: clean.lines[i + 1]?.text, format: "mp3",
