@@ -15,7 +15,7 @@ import QualityTierPicker from "../QualityTierPicker";
 import { DEFAULT_QUALITY_TIER, formatTierCost, formatTierDuration, tierInfo, type QualityTier } from "@/lib/providers/llm/qualityTiers";
 
 export type Mode = "manual" | "automatic" | "hybrid";
-export interface BuilderPodcast { id: string; name: string; verticals: string[]; teamIds: string[]; teamNames: string[]; segmentCount: number; hostIds: string[]; format?: string | null; }
+export interface BuilderPodcast { id: string; name: string; verticals: string[]; teamIds: string[]; teamNames: string[]; segmentCount: number; hostIds: string[]; format?: string | null; productionStyle?: string | null; }
 export interface BuilderHost { id: string; name: string; intensity: number; }
 export type CreateResult = Awaited<ReturnType<typeof createStudioEpisode>>;
 

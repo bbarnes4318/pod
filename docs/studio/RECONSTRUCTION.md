@@ -7,7 +7,111 @@ every milestone. Continue from here; do not restart the design.
 
 ---
 
-## 0. Current status (2026-11-28) — read this first
+## 0. Closeout status (2026-11-28) — read this first
+
+Branch `feat/final-closeout` from `main` @ `33ac863` (#180). This section
+supersedes "Part 6 acceptance record" below. **Final tested commit: not yet
+recorded — the integrated run (CI full + Playwright + new DB/Redis suites) has
+not happened yet.** Fill in the "Integrated results" table from the server or
+cloud run and only then call anything below "done".
+
+Legend as before. **Unit** = tsx ran on the owner's machine (no services).
+**Written** = suite exists and type-checks but has **never executed**.
+Fixture = deterministic stand-ins at the provider boundary only; **no live
+model, Fish or research provider was called anywhere in this section.**
+
+### Capability matrix
+
+| Capability | Impl | Unit (ran) | DB / Redis suite | Browser | Live |
+| --- | --- | --- | --- | --- | --- |
+| Audio library: server-side filter/sort/page, URL state, show filter | yes | `testAudioLibraryQuery` 15/15 | `integration/audioLibrary.ts` (5,050 assets, every page walked) — **written** | existing specs unchanged selectors — not run | n/a |
+| Quick Start sound-style + team recommendations, persisted and inherited | yes | `testShowQuickStart` 10/10 | — | `studio-closeout.spec` — **written** | — |
+| Show sound style inherited by every episode route (**bug fixed**: shows' style was never read; Create always forced "light") | yes | `testEpisodeCreation` 24/24 | via pipeline suite | — | — |
+| Approved brief in Research + Rundown (banner, per-story notes, segment objectives, order check) | yes | `testStudioRundown` 41/41, `testExecutiveBrief` pass | — | `studio-closeout.spec` — **written** | — |
+| **Brief reaches the seven-role writers (bug fixed)**: `compactCreativeSystemPrompt` cut the brief from all 12 script-stage prompts, sports and business | yes | `testSevenRolePipeline` 18/18; fixture run showed 12/12 prompts missing → 0 | pipeline suite asserts it per stage — **written** | — | — |
+| AI Producer / Guided / Manual: open workspace survives reload | yes | `testStudioRundown` | — | `studio-closeout.spec` — **written** | — |
+| Mobile: sticky primary action < 860px, 44px tap targets (create, quick start) | yes (CSS) | — | — | **not checked in a browser** | — |
+| Full Sports pipeline, 16 steps (show → topics → brief → script → fact-check → TTS w/ injected failure → stitch → orphan recovery → edit → stale → re-verify → 1-line regen → new master → release gate → publish) | n/a | fixture model tuned against real `runSevenRolePipeline` | `integration/productionPipeline.ts` — **written** | — | — |
+| Full Business pipeline (discovery → research → dossier → brief → script → independent fact-check → scene audio → stale scene → regen → publish) | n/a | as above | same suite — **written** | — | — |
+| Paid-call protection: lock-loss now **aborts** the callback (**gap fixed**: audition voicing kept calling Fish after losing its lock) | yes | `testResourceProtection` 32/32 | `integration/redisProtection.ts` (9 cases, child processes, CLIENT PAUSE/KILL, SIGKILL) — **written** | — | — |
+| Analytics accuracy (**bug fixed**: totals counted part of an extra day the daily chart omitted) | yes | — | `integration/analytics.ts` (incl. 20k-event scale) — **written** | — | — |
+| Final-master navigation uses real clip offsets (intro, break room, inserts) recorded by the stitcher; older renders stay marked approximate | yes | `testAudioWorkspace` 15/15 | — | — | — |
+| Readiness: `test_seams` (fails if `E2E_TEST_MODE` in production) and `migrations` (latest applied name) | yes | tsc | CI `image` step boots it — not run | — | — |
+
+Known limits kept honest: LLM providers' internal structured-output repair
+retry takes no abort signal (one locked call can still make its own second
+request). Analytics has no show filter in the product; per-show sums are
+asserted. Audio-library derived fields are computed per query (fine to tens of
+thousands of assets; `ponytail:` note names the upgrade).
+
+### Integrated results (to fill in from the server/cloud run)
+
+| What | Commit | Result line |
+| --- | --- | --- |
+| `bash scripts/ci/run.sh full` (now includes `audio-library-query` and the four new integration suites) | — | pending |
+| Playwright, assertion suites, 3 widths | — | pending |
+| Screenshots of changed screens only (create flow, quick start, show page, rundown, audio library, at 1440/768/390) | — | pending |
+
+### Test-count reconciliation (454 → 376)
+
+`npx playwright test --list` today: **735 tests in 23 files** (245 × 3
+projects). `studio-screenshots.spec` is 129 of them. The 454-pass run
+(`3b217b4`) was the **whole** suite including screenshot captures
+(705 = 735 − the 30 tests of the three specs added later). The 376-pass runs
+were "every suite **except** screenshots": 735 − 129 = **606 = 376 + 230
+skipped**, and screenshots ran separately with `SHOT_PHASE` (202 passed). The
+skips are desktop-only `test.skip` on tablet/mobile. No assertion suite is
+excluded. `studio-closeout.spec` adds 3 desktop tests (9 listed).
+
+### Production verification (read-only, 2026-11-28, public endpoints only)
+
+- `/api/readiness`: ready, **commit `4d027a2` (#179)** — #180 (`33ac863`) is
+  not deployed on web. Database pass, Redis pass, ffmpeg/ffprobe pass, S3
+  config pass, routing 18 ready. Warning: optional `LLM_MODEL_VERIFICATION`,
+  `FISH_MODEL` unset.
+- Worker commit, migration status and `E2E_TEST_MODE`: not visible publicly.
+  After this PR deploys, `/api/readiness` shows `test_seams` and `migrations`.
+- **Waveform CORS is not configured.** A master's bucket URL answers GET
+  without `Access-Control-Allow-Origin`, and the CORS preflight returns 403. The
+  waveform will show "Waveform unavailable" in production; playback is
+  unaffected. Owner action below. Nothing was changed.
+
+### Minimal live-provider acceptance run (needs authorisation; not executed)
+
+Two short episodes (~5 min each), one chemistry audition, one brief each.
+
+| Step | Proves |
+| --- | --- |
+| Sports show → brief (model) → approve → script → fact-check → Fish scene audio → stitch → edit one line → regen → release gate | EP model, sports script, verification, Fish scenes, stitching, provenance, release |
+| Business show → discovery + research + dossier → brief → script → independent fact-check → scene audio → release | business engine end to end |
+| Chemistry audition for the two hosts (write + voice as one scene) | personality-driven audition |
+
+Cost estimate (measure from the per-stage `llmCost` ledger on the run; rates
+from `LLM_PRICE_*`):
+- **Model charges: about $3–5 total.** Basis: the ledger measured $1.71 for a
+  full-length episode script (v12); a 5-minute episode ≈ $0.8–1.2 including
+  fact-check; business research + dossier ≈ $0.3; brief and audition writing
+  ≈ $0.05 each. Cap the run at $6.
+- **Fish charges: about 20,000 characters** (≈4,500 per episode × up to 2
+  takes per scene, ~2,000 for the audition, plus one regenerated line). The app
+  has no Fish rate configured; at Fish's published API rate (verify on the Fish
+  dashboard before running) this is well under $1.
+
+### Owner actions
+
+1. Merge this PR (if it is a draft, click **Ready for review**, then **Merge**).
+   Web and worker redeploy automatically. No migration, no new variable.
+2. Open https://podcast.hopwhistle.com/api/readiness and check: `commit` is the
+   merge commit, `test_seams` is `pass`, `migrations` says
+   `Latest applied: 20261127000000_episode_editorial_brief` (or newer).
+3. Waveform CORS (optional, only if you want the waveform in production): in the
+   Hetzner Object Storage console for bucket `take-machine-media`, add a CORS
+   rule allowing origin `https://podcast.hopwhistle.com`, methods GET and HEAD,
+   header `Range`, max age 3600.
+4. When ready, authorise the live run above with a budget (suggested cap $6
+   models + Fish characters as estimated).
+
+## Part 6 acceptance record (superseded by section 0)
 
 **This section is the only current status.** Everything below the "Historical"
 marker describes a branch or PR at the time it was written; where it says

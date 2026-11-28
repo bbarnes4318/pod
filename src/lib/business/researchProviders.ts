@@ -212,7 +212,15 @@ export interface ExaLike {
   search(query: string, opts: Record<string, unknown>): Promise<{ results?: Array<Record<string, unknown>> }>;
 }
 
+let exaFixture: ExaLike | null = null;
+/** TEST-ONLY seam: an integration suite's in-process web-search fixture. Refused in production. */
+export function __setExaClientForTests(client: ExaLike | null): void {
+  if (process.env.NODE_ENV === "production") throw new Error("Exa fixtures cannot be installed in production.");
+  exaFixture = client;
+}
+
 export function exaClient(): ExaLike | null {
+  if (exaFixture) return exaFixture;
   const key = getExaApiKey();
   if (!key || /^(your-|SET_IN)/.test(key)) return null;
   return new Exa(key) as unknown as ExaLike;

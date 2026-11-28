@@ -1,6 +1,6 @@
 // Executive brief: normalisation, fallback labelling, section merge, prompt block.
 // Pure. Run: npx tsx src/scripts/testExecutiveBrief.ts
-import { briefMismatches, briefPromptBlock, deterministicBrief, mergeSection, normalizeBrief, readBrief, validateBriefShape, type BriefContext } from "../lib/studio/executiveBrief";
+import { briefMismatches, briefRundownGuide, briefPromptBlock, deterministicBrief, mergeSection, normalizeBrief, readBrief, validateBriefShape, type BriefContext } from "../lib/studio/executiveBrief";
 
 const assert = (c: unknown, m: string) => { if (!c) throw new Error(m); };
 const ctx: BriefContext = {
@@ -45,6 +45,45 @@ console.log("ok  executive brief self-check");
   console.log("ok  brief/episode match check");
 }
 
+// ---- the approved brief laid over the rundown (Research / Rundown in context) ----
+{
+  const plan = {
+    ...b,
+    objective: "Who won the deadline",
+    evidence: [{ sourceId: "s1", use: "The lead's numbers" }, { sourceId: "s3", use: "" }],
+    segments: [
+      { title: "Cold open", goal: "Land the thesis", sourceIds: ["s1"] },
+      { title: "The loser", goal: "Make the case against", sourceIds: ["s2"] },
+      { title: "Off the board", goal: "Not in this rundown", sourceIds: ["s9"] },
+    ],
+    hostAssignments: [{ hostId: "h1", perspective: "Buyers won", role: "optimist" }],
+  };
+  assert(briefRundownGuide(null, ["s1"]) === null, "no brief = nothing to show");
+  const g = briefRundownGuide(plan, ["s1", "s2", "s4"])!;
+  assert(g.objective === "Who won the deadline" && g.angle === plan.angle.value, "goal and angle at the top");
+  assert(g.evidence.s1 === "The lead's numbers" && g.evidence.s3 === "", "evidence notes keyed by story");
+  assert(g.placed[0]?.title === "Cold open" && g.placed[0].part === 1 && g.placed[0].of === 2, "segment objective on its story's row");
+  assert(g.placed[1]?.title === "The loser" && g.placed[1].part === 2 && g.placed[2] === null, "a row with no segment gets none (never placed by position)");
+  assert(g.unplaced.length === 1 && g.unplaced[0].title === "Off the board" && !g.outOfOrder, "a segment whose story is absent is reported, not guessed");
+  assert(g.hosts.length === 1 && g.hosts[0].perspective === "Buyers won", "host positions carried");
+  const swapped = briefRundownGuide(plan, ["s2", "s1"])!;
+  assert(swapped.outOfOrder && swapped.placed[0]?.title === "The loser" && swapped.placed[0].part === 1, "rundown order drives the progression and a reorder is flagged");
+  const dropped = briefRundownGuide({ ...plan, rejected: ["segments", "evidence", "angle", "hostAssignments"] }, ["s1"])!;
+  assert(dropped.placed[0] === null && Object.keys(dropped.evidence).length === 0 && dropped.angle === null && dropped.hosts.length === 0, "rejected sections are not shown");
+  console.log("ok  brief over the rundown");
+}
+
+// ---- the brief is shown in context, once (source checks) ----
+{
+  // fs/path are the imports below (ES imports are hoisted).
+  const read = (p: string) => fs.readFileSync(path.join(__dirname, "..", p), "utf8");
+  const builder = read("app/studio/create/RundownBuilder.tsx");
+  assert(/<BriefGoalBanner guide=\{briefGuide\}/.test(builder) && /briefNotes=\{briefGuide\?\.evidence\}/.test(builder) && /briefGuide=\{briefGuide\}/.test(builder), "Topics step: goal banner, evidence on cards, objectives on the rundown");
+  const ep = read("app/studio/episodes/[id]/page.tsx");
+  assert(/placedSegments=/.test(ep) && /episode-brief-segment-/.test(ep), "episode rundown: objectives on segments, summary lists only the rest (no duplicate)");
+  console.log("ok  brief in context (source checks)");
+}
+
 // ---- duplicate-request guard: a second concurrent call is refused, not charged ----
 // The in-flight lock and paid-call limits are covered by test:resource-protection.
 
@@ -67,10 +106,14 @@ import path from "node:path";
   assert(/readBrief\(ep\.editorialBrief\)/.test(sports) && /const systemPrompt = executiveBrief\s*\? baseSystemPrompt \+ "\\n" \+ briefPromptBlock/.test(sports), "the sports writer's one system prompt carries the brief");
   const bizGen = src("lib/business/businessProduction.ts");
   assert((bizGen.match(/\+ briefBlock\(/g) ?? []).length === 2, "both business writing paths (writing room and single writer) carry the brief");
-  const action = src("app/studio/create/producerActions.ts");
+  // The drafting logic lives in lib/studio/executiveProducer.ts (callable by the
+  // pipeline suite); the server action is auth + lock around it.
+  const actionFile = src("app/studio/create/producerActions.ts");
+  const action = src("lib/studio/executiveProducer.ts");
+  assert(/withInFlightLock\(`brief:\$\{user\.id\}`[^\n]*draftExecutiveBriefFor\(user, input\)/.test(actionFile), "the server action drafts only under the per-user lock");
   assert(/getRoleLLMProvider\(ROLE\)/.test(action) && /roleHasRealProvider\(ROLE\)/.test(action) && /maxTokens: MAX_TOKENS/.test(action), "the brief uses role routing, checks availability, and caps tokens");
   assert(/deterministicBrief\(ctx\)/.test(action) && !/source: "model"[^\n]*deterministic/.test(action), "fallback is the deterministic brief, never labelled as model output");
-  assert(/withInFlightLock\(`brief:\$\{user\.id\}`/.test(action) && /chargePaidCall\("briefDraft", user\.id\)[\s\S]{0,300}getRoleLLMProvider\(ROLE\)/.test(action), "brief drafting: one in flight per user, hourly limit counted before the model call");
+  assert(/chargePaidCall\("briefDraft", user\.id\)[\s\S]{0,300}getRoleLLMProvider\(ROLE\)/.test(action), "brief drafting: one in flight per user, hourly limit counted before the model call");
   const chem = src("app/studio/hosts/chemistryActions.ts");
   assert(/if \(wanted && !wanted\.has\(i\)\) continue;/.test(chem), "partial voicing can be recovered by re-voicing only the failed lines");
   assert(/chargePaidCall\("auditionWrite"/.test(chem) && /chargePaidCall\("auditionVoice", user\.id, Math\.max\(1, chars\)\)/.test(chem) && /assertPremiumVoiceAllowed\(user\.id, engine\)/.test(chem) && (chem.match(/withInFlightLock\(/g) ?? []).length === 2, "auditions: per-user limits, one in flight, and the premium-voice plan rule on voicing");

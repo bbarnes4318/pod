@@ -76,7 +76,22 @@ export function supportedProviderList(): string {
  * the ledger misreport who wrote an episode and would break judge independence,
  * which is decided by PROVIDER.
  */
+/**
+ * TEST-ONLY providers, registered in-process by an integration suite (never by
+ * configuration). Empty in every deployed process: nothing outside test code
+ * calls __registerTestLLMProvider, so a provider name like "fixture" in env is
+ * still "unknown" in production and stops the chain.
+ */
+const testProviders = new Map<string, (model?: string) => LLMProvider>();
+export function __registerTestLLMProvider(name: string, factory: ((model?: string) => LLMProvider) | null): void {
+  if (process.env.NODE_ENV === "production") throw new Error("Test LLM providers cannot be registered in production.");
+  if (factory) testProviders.set(name.toLowerCase(), factory);
+  else testProviders.delete(name.toLowerCase());
+}
+
 export function buildProvider(provider: string, model?: string): LLMProvider | null {
+  const test = testProviders.get(provider.toLowerCase());
+  if (test) return test(model);
   switch (provider.toLowerCase()) {
     case "nvidia":
       return new NvidiaNimLLMProvider(model);

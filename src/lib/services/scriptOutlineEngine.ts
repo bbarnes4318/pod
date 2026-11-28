@@ -177,11 +177,21 @@ const EMPTY_STATE: ConversationState = {
   relationshipChange: "Nothing has happened between the hosts yet.",
 };
 
+/** The first words of briefPromptBlock() (src/lib/studio/executiveBrief.ts). */
+const EXECUTIVE_BRIEF_MARKER = "EXECUTIVE PRODUCER BRIEF — approved";
+
 export function compactCreativeSystemPrompt(systemPrompt: string): string {
   const speechRulesAt = systemPrompt.indexOf("HOW REAL PODCAST SPEECH WORKS");
   const personaPrefix = (speechRulesAt >= 0 ? systemPrompt.slice(0, speechRulesAt) : systemPrompt).trim();
   const continuityAt = systemPrompt.indexOf("=== SHOW CONTINUITY");
   const continuity = continuityAt >= 0 ? systemPrompt.slice(continuityAt).trim() : "";
+  // The creator's approved Executive Producer brief is appended AFTER the speech
+  // rules, so the prefix above never carried it and the seven-role writers never
+  // saw the brief the creator approved. Keep it.
+  const briefAt = systemPrompt.indexOf(EXECUTIVE_BRIEF_MARKER);
+  const brief = speechRulesAt >= 0 && briefAt > speechRulesAt
+    ? systemPrompt.slice(briefAt, continuityAt > briefAt ? continuityAt : undefined).trim()
+    : "";
 
   return `${personaPrefix}
 
@@ -192,7 +202,7 @@ Do not sprinkle interruptions, filler, false starts, laughs, tangents, concessio
 
 The listener needs an unresolved question, personal stakes, changing leverage, and a payoff. The hosts may disagree, agree, miss each other, get embarrassed, become curious, or change position. They must not merely trade prepared takes.
 
-Write spoken language. No essay paragraphs, no debate-club signposting, no greetings before the cold-open hook, no summary of what the episode is about, and no artificial "human" tic repeated on schedule.${continuity ? `\n\n${continuity}` : ""}`;
+Write spoken language. No essay paragraphs, no debate-club signposting, no greetings before the cold-open hook, no summary of what the episode is about, and no artificial "human" tic repeated on schedule.${brief ? `\n\n${brief}` : ""}${continuity ?`\n\n${continuity}` : ""}`;
 }
 
 export async function generateOutlineDrivenScript(

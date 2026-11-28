@@ -4,7 +4,8 @@
 import { db } from "@/lib/db";
 import { readBrief, SECTION_LABEL, type BriefSection } from "@/lib/studio/executiveBrief";
 
-export async function BriefSummary({ value }: { value: unknown }) {
+/** `placedSegments`: brief segment indices already shown on their rundown row. */
+export async function BriefSummary({ value, placedSegments = [] }: { value: unknown; placedSegments?: number[] }) {
   const brief = readBrief(value);
   if (!brief) return null;
   const on = (s: BriefSection) => !brief.rejected.includes(s);
@@ -26,8 +27,8 @@ export async function BriefSummary({ value }: { value: unknown }) {
         {row("thesis", brief.thesis.value)}
         {row("hook", brief.hook.value)}
         {row("angle", brief.angle.value)}
-        {on("segments") && (
-          <div className="epBriefRow"><dt>{SECTION_LABEL.segments}</dt><dd><ol>{brief.segments.map((s, i) => <li key={i}><strong>{s.title}</strong> — {s.goal}</li>)}</ol></dd></div>
+        {on("segments") && placedSegments.length < brief.segments.length && (
+          <div className="epBriefRow"><dt>{SECTION_LABEL.segments}</dt><dd><ol>{brief.segments.map((s, i) => (placedSegments.includes(i) ? null : <li key={i} value={i + 1}><strong>{s.title}</strong> — {s.goal}</li>))}</ol>{placedSegments.length > 0 && <span className="epNote">The rest are shown on their segments below.</span>}</dd></div>
         )}
         {on("hostAssignments") && brief.hostAssignments.length > 0 && (
           <div className="epBriefRow"><dt>{SECTION_LABEL.hostAssignments}</dt><dd><ul>{brief.hostAssignments.map((h) => <li key={h.hostId}><strong>{name(h.hostId)}</strong>: {h.perspective}</li>)}</ul></dd></div>

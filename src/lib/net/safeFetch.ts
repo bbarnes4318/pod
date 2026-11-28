@@ -334,6 +334,13 @@ function contentTypeAllowed(raw: string | undefined, allowed: readonly string[] 
  * Fetch a URL safely, following at most FETCH_LIMITS.maxRedirects validated
  * hops. NEVER throws — always returns a structured result.
  */
+let safeFetchFixture: ((url: string) => Promise<SafeFetchResult>) | null = null;
+/** TEST-ONLY seam: route every safeFetch to an in-process fixture. Refused in production. */
+export function __setSafeFetchFixtureForTests(fn: ((url: string) => Promise<SafeFetchResult>) | null): void {
+  if (process.env.NODE_ENV === "production") throw new Error("safeFetch fixtures cannot be installed in production.");
+  safeFetchFixture = fn;
+}
+
 export async function safeFetch(rawUrl: string, deps: SafeFetchDeps = {}): Promise<SafeFetchResult> {
   // E2E ONLY: the harness must never make a real outbound request. Inert in
   // production (shouldStubOutboundFetch re-checks E2E_TEST_MODE), and it runs
@@ -341,6 +348,8 @@ export async function safeFetch(rawUrl: string, deps: SafeFetchDeps = {}): Promi
   // returns null for anything it hasn't staged so no request escapes silently.
   const stubbed = e2eStubFetch(rawUrl);
   if (stubbed) return stubbed;
+  // TEST-ONLY: an integration suite's in-process fixture (null everywhere else).
+  if (safeFetchFixture) return safeFetchFixture(rawUrl);
 
   const startedAt = Date.now();
   const connectedAddresses: string[] = [];

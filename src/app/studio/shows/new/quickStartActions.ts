@@ -13,7 +13,11 @@ import { chargePaidCall, lockRefusal, withInFlightLock } from "@/lib/rateLimit";
 import { getRoleLLMProvider } from "@/lib/providers/llm/factory";
 import { roleHasRealProvider } from "@/lib/providers/llm/routing";
 import { categoryOf, describeFailure, isBillingCategory, isConfigurationCategory } from "@/lib/providers/llm/errors";
+import { resolveStandaloneSoundProfile } from "@/lib/services/podcastSoundProfile";
+import { shouldStubQuickStart } from "@/lib/e2eSeam";
 import {
+  availableSoundStyles,
+  type QuickStartTeam,
   QUICK_START_JSON_SCHEMA,
   buildQuickStartPrompt,
   normalizeQuickStartProposal,
@@ -45,7 +49,8 @@ async function recommendFor(user: NonNullable<Awaited<ReturnType<typeof currentU
   const gate = await assertCanCreatePodcast(user.id);
   if (!gate.ok) return { success: false, error: gate.error };
 
-  if (!roleHasRealProvider(ROLE)) {
+  const stub = shouldStubQuickStart();
+  if (!stub && !roleHasRealProvider(ROLE)) {
     return { success: false, unavailable: true, error: "The AI recommendation isn't available on this deployment. Use Custom to build the show yourself." };
   }
 
@@ -56,14 +61,23 @@ async function recommendFor(user: NonNullable<Awaited<ReturnType<typeof currentU
     select: { id: true, name: true, role: true },
   });
   const allowBusiness = businessPodcastsEnabledFor(user);
+  // What can actually be applied: the league teams a show can follow (same
+  // source as the show wizard) and the sound styles the shared library can
+  // voice for a new show (it starts on the system default profile).
+  const [teams, soundStyles] = await Promise.all([
+    // Database rows only: createPodcast refuses a team id the database lacks.
+    db.team.findMany({ where: { id: { startsWith: "seed:" } }, select: { id: true, leagueId: true, name: true } })
+      .catch((): QuickStartTeam[] => []),
+    resolveStandaloneSoundProfile(db).then(availableSoundStyles).catch(() => availableSoundStyles(null)),
+  ]);
 
   const refused = await chargePaidCall("quickStart", user.id);
   if (refused) return { success: false, error: refused };
 
   let raw: unknown;
   try {
-    const { systemPrompt, prompt } = buildQuickStartPrompt({ description, hosts, allowBusiness });
-    raw = await getRoleLLMProvider(ROLE).generateStructuredOutput({
+    const { systemPrompt, prompt } = buildQuickStartPrompt({ description, hosts, allowBusiness, soundStyles });
+    raw = stub ? e2eReply(hosts) : await getRoleLLMProvider(ROLE).generateStructuredOutput({
       systemPrompt,
       prompt,
       jsonSchema: QUICK_START_JSON_SCHEMA as unknown as Record<string, any>,
@@ -84,5 +98,29 @@ async function recommendFor(user: NonNullable<Awaited<ReturnType<typeof currentU
     return { success: false, unavailable: true, error };
   }
 
-  return { success: true, proposal: normalizeQuickStartProposal(raw, { description, hosts, allowBusiness }) };
+  return { success: true, proposal: normalizeQuickStartProposal(raw, { description, hosts, allowBusiness, teams, soundStyles }) };
+}
+
+/** E2E harness only (shouldStubQuickStart): a fixed, valid reply that names a
+ *  real NFL team and the always-available clean sound, so the browser test can
+ *  prove an accepted recommendation is saved on the show. */
+function e2eReply(hosts: { id: string }[]) {
+  return {
+    kind: "sports", kindReason: "It is about the NFL.",
+    name: "Quick Start Chiefs Court", nameReason: "Names the team and the format.",
+    templateId: "fan_court", formatReason: "Decisions on trial.",
+    tone: "smart_funny", scriptStyle: "sports-radio", toneReason: "Friends arguing.",
+    cadence: "one_time", scheduleDays: [], cadenceReason: "One episode to start.",
+    verticals: ["NFL"], verticalsReason: "NFL only.",
+    segmentCount: 2, segmentReason: "A short show.",
+    hostIds: hosts.slice(0, 2).map((h) => h.id), hostReason: "Your first two hosts.",
+    soundStyle: "clean", soundReason: "Voices only, so the argument carries it.",
+    teams: ["Kansas City Chiefs"], teamsReason: "The show is about the Chiefs.",
+    premise: "Two friends put every Chiefs coaching decision on trial.",
+    audiencePromise: "A ruling on the week's worst decision, every time.",
+    pointOfView: "The fan pays for every call.", hostChemistry: "Old friends who never concede.",
+    openingRitual: "", closingRitual: "One-line verdicts.",
+    recurringSegments: [{ name: "The Charge", purpose: "Name the decision on trial.", frequency: "every_episode" }],
+    businessName: "", industry: "", targetAudiences: [], primaryGoal: "Thought leadership", businessReason: "",
+  };
 }

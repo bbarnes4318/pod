@@ -226,11 +226,16 @@ export type LockRun<T> = { ok: true; value: T } | { ok: false; reason: "busy" | 
  *    that, or if the process dies, it expires on its own after `ttlMs`.
  *  - FAIL CLOSED: if Redis can't answer, `fn` does not run ("unavailable").
  *    A SET that timed out but landed later simply expires after `ttlMs`.
+ *  - LOST LOCK: `fn` receives an AbortSignal that aborts as soon as the lock
+ *    can no longer be shown to be held — a renewal answered "not yours", timed
+ *    out or threw, or `maxHoldMs` stopped renewal. A flow that makes several
+ *    provider calls must check `signal.aborted` before each further call, so it
+ *    never keeps spending after losing its protection.
  */
 export async function withInFlightLock<T>(
   key: string,
   ttlMs: number,
-  fn: () => Promise<T>,
+  fn: (signal: AbortSignal) => Promise<T>,
   opts: { redis?: LockRedis; maxHoldMs?: number } = {}
 ): Promise<LockRun<T>> {
   const k = `inflight:${key}`;
@@ -248,13 +253,17 @@ export async function withInFlightLock<T>(
 
   const maxHoldMs = opts.maxHoldMs ?? 10 * 60_000;
   const started = Date.now();
+  const lost = new AbortController();
+  const lose = (why: string) => { clearInterval(renew); if (!lost.signal.aborted) lost.abort(new Error(`in-flight lock ${key} lost: ${why}`)); };
   const renew = setInterval(() => {
-    if (Date.now() - started > maxHoldMs) return clearInterval(renew);
-    void withTimeout(Promise.resolve(redis.eval(RENEW_LUA, 1, k, token, ttlMs)), REDIS_OP_TIMEOUT_MS).catch(() => {});
+    if (Date.now() - started > maxHoldMs) return lose("max hold reached");
+    // Fail closed: anything but a confirmed renewal (1) means we can't prove we still hold it.
+    void withTimeout(Promise.resolve(redis.eval(RENEW_LUA, 1, k, token, ttlMs)), REDIS_OP_TIMEOUT_MS)
+      .then((r) => { if (Number(r) !== 1) lose(r === null ? "renewal timed out" : "held by another request"); }, () => lose("renewal failed"));
   }, Math.max(1_000, Math.floor(ttlMs / 3)));
   (renew as { unref?: () => void }).unref?.();
   try {
-    return { ok: true, value: await fn() };
+    return { ok: true, value: await fn(lost.signal) };
   } finally {
     clearInterval(renew);
     // If this release times out, the lock still expires after ttlMs.

@@ -223,7 +223,12 @@
     "test:env-name-guard": "tsx src/scripts/testEnvNameGuard.ts",
     "logos:manifest": "tsx src/scripts/generateSportsLogoManifest.ts",
     "test:board-browse": "tsx --conditions=react-server src/scripts/testBoardTeamBrowse.ts",
-    "seed:sports-characters": "tsx --conditions=react-server src/scripts/seedSportsCharacterCatalog.ts"
+    "seed:sports-characters": "tsx --conditions=react-server src/scripts/seedSportsCharacterCatalog.ts",
+    "test:audio-library-query": "tsx --conditions=react-server src/scripts/testAudioLibraryQuery.ts",
+    "test:integration-analytics": "tsx --conditions=react-server src/scripts/integration/analytics.ts",
+    "test:integration-audio-library": "tsx --conditions=react-server src/scripts/integration/audioLibrary.ts",
+    "test:integration-redis-protection": "tsx --conditions=react-server src/scripts/integration/redisProtection.ts",
+    "test:integration-production-pipeline": "tsx --conditions=react-server src/scripts/integration/productionPipeline.ts"
   },
   "dependencies": {
     "@auth/prisma-adapter": "^2.11.2",

@@ -102,6 +102,9 @@ export default async function StudioShowHeadquartersPage({
   const tone = showForge.bible.tone.replace(/_/g, " + ").replace(/^./, (c) => c.toUpperCase());
 
   const cast = hosts.filter((host) => hostIds.includes(host.id));
+  const followedTeamIds = podcast.editorialConfig?.teams?.length ? podcast.editorialConfig.teams : podcast.teams;
+  const followedTeams = followedTeamIds.map((teamId) => teams.find((team) => team.id === teamId)?.name).filter(Boolean).join(", ");
+  const soundStyle = podcast.productionConfig?.productionStyle;
 
   return (
     <div className="fadeUp">
@@ -228,6 +231,8 @@ export default async function StudioShowHeadquartersPage({
             <dl className="deskFacts">
               <div><dt>Schedule</dt><dd>{cadence}</dd></div>
               <div><dt>Topics per episode</dt><dd>{podcast.editorialConfig?.segmentCount || podcast.segmentCount}</dd></div>
+              <div><dt>Sound style</dt><dd data-testid="show-sound-style">{soundStyle ? soundStyle.charAt(0).toUpperCase() + soundStyle.slice(1) : "Studio default"}</dd></div>
+              <div><dt>Teams</dt><dd data-testid="show-teams">{followedTeams || "Whole league"}</dd></div>
               <div><dt>Feed</dt><dd>{podcast.visibility}</dd></div>
             </dl>
             <div className="showSideLinks">

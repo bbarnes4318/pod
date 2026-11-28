@@ -37,3 +37,37 @@ label.planChoice { flex-direction: row; }
 @media (max-width: 760px) {
   .approachGrid { grid-template-columns: 1fr; }
 }
+
+/* The approved production brief, in context (Topics step, cards, rundown). */
+.briefGoal { display: grid; gap: 4px; }
+.briefGoalObjective { margin: 0; font-style: italic; color: var(--text); }
+.briefNote { display: block; margin: 6px 0 0; font-size: 13px; line-height: 1.45; color: var(--text-muted); overflow-wrap: anywhere; }
+.briefHosts { margin: 0 0 10px; padding-left: 18px; display: grid; gap: 4px; font-size: 13px; color: var(--text-muted); }
+.briefHosts strong { color: var(--text); }
+
+/* ---- Phones and narrow tablets ----
+   Below 860px the preview column drops under the whole workspace, which put the
+   one primary action (Continue / Create) below a long topic list. Unbox the
+   preview so its CTA can stick to the bottom of the screen, above the mobile tab
+   bar and the player dock, while the summary stays where it was. */
+@media (max-width: 860px) {
+  .createPreview { display: contents; }
+  .createPreviewBody { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
+  .createPreviewCta {
+    position: sticky;
+    bottom: var(--studio-tabbar-h, 0px);
+    z-index: 25;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 -6px 18px rgb(0 0 0 / 0.25);
+  }
+  .studioShell:has(.studioDock[data-open="true"]) .createPreviewCta { bottom: calc(var(--studio-dock-h) + var(--studio-tabbar-h, 0px)); }
+}
+/* Touch targets: 44px for the step, choice and rundown controls. */
+@media (max-width: 860px), (pointer: coarse) {
+  .createLayout .segBtn,
+  .createLayout .createRailBtn { min-height: 44px; }
+  .createLayout .trayControls .btnGhost { min-width: 44px; min-height: 44px; }
+  .createLayout input[type="checkbox"][data-testid^="pick-"] { width: 24px !important; height: 24px !important; }
+  .createLayout .checkBox { width: 24px; height: 24px; }
+}

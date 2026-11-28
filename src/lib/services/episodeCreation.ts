@@ -41,6 +41,7 @@ import { resolveEffectiveRollout } from "../audio/soundDiversityFlags";
 import { resolveSoundDiversityPolicy, diversityPolicyOverridesFromEnv, sanitizeDiversityPolicyOverrides } from "../audio/soundDiversityPolicy";
 import { readDiversityHistory, type DiversityHistoryDb } from "./diversityHistory";
 import type { CooldownScopeFilter } from "./cueCooldownService";
+import { inheritShowSoundDesign } from "../audio/soundDesignShared";
 
 /** Resolve the diversity context (policy + mode + podcast-scoped history) for a
  *  creation snapshot, honoring the rollout flags. Returns undefined when the
@@ -323,7 +324,10 @@ export async function createEpisodeDraft(
 
   // ---- Owner / podcast access ----
   if (input.podcastId) {
-    const podcast = await dbi.podcast.findUnique({ where: { id: input.podcastId }, select: { id: true, ownerId: true, intelligenceType: true } });
+    const podcast = await dbi.podcast.findUnique({
+      where: { id: input.podcastId },
+      select: { id: true, ownerId: true, intelligenceType: true, productionConfig: { select: { productionStyle: true, sfxDensity: true } } },
+    });
     if (!podcast) return fail(mode, "That podcast no longer exists.");
     // This path builds from sports TopicCandidates. A business show must never
     // be fed sports topics — refuse until its own adapter exists.
@@ -331,6 +335,8 @@ export async function createEpisodeDraft(
     if (podcast.ownerId && input.ownerId && podcast.ownerId !== input.ownerId) {
       return fail(mode, "That podcast belongs to another account.");
     }
+    // The show's sound applies unless this episode chose its own.
+    settings = { ...settings, soundDesign: inheritShowSoundDesign(settings.soundDesign, podcast.productionConfig) };
   }
 
   // ---- Host casting (scoped to the owner + shared hosts) ----

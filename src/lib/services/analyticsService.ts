@@ -131,7 +131,11 @@ export interface AnalyticsSummary {
  */
 export async function getOwnerAnalytics(ownerId: string, opts?: { days?: number }): Promise<AnalyticsSummary> {
   const days = Math.min(365, Math.max(7, opts?.days ?? 30));
-  const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+  // Window = the `days` UTC calendar days ending today, from 00:00 UTC of the
+  // first day. A rolling now-minus-N-days cut would count part of an extra day
+  // in the totals that has no bucket in `daily`.
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const since = new Date(Math.floor(Date.now() / DAY_MS) * DAY_MS - (days - 1) * DAY_MS);
 
   // Owner's episodes are the only rows we ever read events for.
   const episodes = await db.episode.findMany({

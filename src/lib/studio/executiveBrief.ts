@@ -266,3 +266,60 @@ export function briefMismatches(brief: ExecutiveBrief, episode: { hostIds: strin
 }
 
 export const BRIEF_MISMATCH_HELP = "Change the episode to match, or redraft (or drop) those sections of the brief, then create again. Your draft and brief are kept.";
+
+// ------------------------------------------- the brief, in the rundown's terms
+
+export interface PlacedBriefSegment { index: number; part: number; of: number; title: string; goal: string }
+
+/** The approved brief laid over a rundown, so each part can be shown where it
+ *  applies: the goal and angle at the top, the brief's use of a story beside
+ *  that story, each segment's objective on the rundown row it is about, and the
+ *  host positions with the rundown. Rejected sections are left out. A segment
+ *  is placed only on a row whose story it names (never by position), so an
+ *  unplaced segment is reported, not guessed. `outOfOrder` says the rundown
+ *  runs the placed segments in a different order from the brief's plan. */
+export interface BriefRundownGuide {
+  objective: string | null;
+  angle: string | null;
+  thesis: string | null;
+  /** sourceId -> how the brief uses it ("" when it gave no note). */
+  evidence: Record<string, string>;
+  /** One entry per rundown position (same length as the ids passed in). */
+  placed: (PlacedBriefSegment | null)[];
+  unplaced: { title: string; goal: string }[];
+  outOfOrder: boolean;
+  hosts: { hostId: string; perspective: string; role: string }[];
+}
+
+export function briefRundownGuide(brief: ExecutiveBrief | null | undefined, rowTopicIds: (string | null | undefined)[]): BriefRundownGuide | null {
+  if (!brief) return null;
+  const on = (s: BriefSection) => !brief.rejected.includes(s);
+  const placedAt = new Map<number, number>(); // row -> brief segment index
+  const unplaced: { title: string; goal: string }[] = [];
+  if (on("segments")) {
+    brief.segments.forEach((s, si) => {
+      const row = rowTopicIds.findIndex((id, r) => !!id && !placedAt.has(r) && s.sourceIds.includes(id));
+      if (row >= 0) placedAt.set(row, si); else unplaced.push({ title: s.title, goal: s.goal });
+    });
+  }
+  const rows = [...placedAt.keys()].sort((a, b) => a - b);
+  const order = rows.map((r) => placedAt.get(r)!);
+  const placed = rowTopicIds.map((_, r) => {
+    const si = placedAt.get(r);
+    if (si === undefined) return null;
+    const s = brief.segments[si];
+    return { index: si, part: rows.indexOf(r) + 1, of: rows.length, title: s.title, goal: s.goal };
+  });
+  const evidence: Record<string, string> = {};
+  if (on("evidence")) for (const e of brief.evidence) evidence[e.sourceId] = e.use;
+  return {
+    objective: brief.objective.trim() || null,
+    angle: on("angle") ? brief.angle.value : null,
+    thesis: on("thesis") ? brief.thesis.value : null,
+    evidence,
+    placed,
+    unplaced,
+    outOfOrder: order.some((v, i) => i > 0 && v < order[i - 1]),
+    hosts: on("hostAssignments") ? brief.hostAssignments.map((h) => ({ hostId: h.hostId, perspective: h.perspective, role: h.role })) : [],
+  };
+}

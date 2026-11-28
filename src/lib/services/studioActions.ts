@@ -114,6 +114,8 @@ export async function getStudioTopicsFor(
 export interface StudioPodcast {
   id: string;
   name: string;
+  /** The show's saved sound style (PodcastProductionConfig.productionStyle). */
+  productionStyle?: string | null;
   verticals: string[];
   teamIds: string[];
   teamNames: string[];
@@ -135,6 +137,7 @@ export async function getStudioPodcastsFor(ctx: StudioCtx): Promise<{ success: t
     select: {
       id: true, name: true, verticals: true, teams: true, segmentCount: true, hostIds: true,
       editorialConfig: { select: { format: true } },
+      productionConfig: { select: { productionStyle: true } },
     },
   });
   const allTeamIds = [...new Set(rows.flatMap((p) => p.teams))];
@@ -147,6 +150,7 @@ export async function getStudioPodcastsFor(ctx: StudioCtx): Promise<{ success: t
     podcasts: rows.map((p) => ({
       id: p.id, name: p.name, verticals: p.verticals, segmentCount: p.segmentCount, hostIds: p.hostIds,
       format: p.editorialConfig?.format ?? null,
+      productionStyle: p.productionConfig?.productionStyle ?? null,
       teamIds: p.teams,
       // Unresolved ids are dropped rather than shown as fake names.
       teamNames: p.teams.map((id) => nameById.get(id)).filter((n): n is string => !!n),

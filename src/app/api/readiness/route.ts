@@ -126,6 +126,28 @@ export async function GET() {
       message: ffprobeOk ? "FFprobe binary is available." : "FFprobe is not available in system PATH.",
     });
 
+    // 5b. Test-only provider seams (Fish/research/audition stubs, fault
+    // injection, in-process rate limiter) all key on E2E_TEST_MODE. It must
+    // never be set on a production deployment.
+    const seamOn = !!process.env.E2E_TEST_MODE && process.env.NODE_ENV === "production";
+    checks.push({
+      name: "test_seams",
+      status: seamOn ? "fail" : "pass",
+      message: seamOn ? "E2E_TEST_MODE is set: test-only provider seams may be active." : "Test-only provider seams are disabled.",
+    });
+
+    // 5c. Latest applied migration (name only), so a deploy can be checked
+    // without a terminal.
+    try {
+      const rows = await db.$queryRaw<{ migration_name: string }[]>`
+        SELECT migration_name FROM _prisma_migrations
+        WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL
+        ORDER BY migration_name DESC LIMIT 1`;
+      checks.push({ name: "migrations", status: "pass", message: `Latest applied: ${rows[0]?.migration_name ?? "none"}` });
+    } catch {
+      checks.push({ name: "migrations", status: "warning", message: "Could not read migration history." });
+    }
+
     // 6. S3 config presence
     const storageProvider = process.env.STORAGE_PROVIDER || "local";
     if (storageProvider === "s3") {

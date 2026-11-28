@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { measuredFromJobOutput } from "@/lib/audio/measuredQa";
 import { peaksFrom } from "@/app/studio/MixWaveform";
-import { jobOutputFile, layoutLines } from "@/lib/audio/mixLayout";
+import { applyMasterOffsets, jobOutputFile, layoutLines } from "@/lib/audio/mixLayout";
 
 let passed = 0;
 const ok = (name: string, fn: () => void) => { fn(); passed++; console.log(`  ok  ${name}`); };
@@ -96,6 +96,28 @@ ok("line-voiced clips use their real duration", () => {
   assert.equal(l3.voicedBy, "line");
   assert.equal(l3.durationMs, 2500);
   assert.equal(l3.audioUrl, "s3://l3");
+});
+ok("navigation uses the master's real offsets (intro, breaks), not estimates", () => {
+  const audio = new Map([0, 1, 2, 3].map((i) => [i, { status: "ready", audioUrl: `s3://l${i}`, durationMs: 2000 }] as [number, { status: string; audioUrl: string; durationMs: number }]));
+  const segs = layoutLines(script, audio, []);
+  const before = segs.flatMap((s) => s.lines).map((l) => l.startMs);
+  assert.equal(before[0], 0, "estimate starts at zero (no intro)");
+  // 8s intro; line 2 carries an inserted highlight before it.
+  assert.equal(applyMasterOffsets(segs, [[0, 8000, 1900], [1, 10300, 2100], [2, 20000, 2000], [3, 22400, 2000]]), true);
+  const lines = segs.flatMap((s) => s.lines);
+  assert.deepEqual(lines.map((l) => l.startMs), [8000, 10300, 20000, 22400]);
+  assert.ok(lines.every((l) => l.approx === false), "real positions are not marked approximate");
+  assert.equal(lines[1].durationMs, 2100);
+  assert.equal(applyMasterOffsets(segs, undefined), false, "older renders without offsets keep estimates");
+  // A scene line without its own clip shifts with the scene's first line and stays approximate.
+  const sl = layoutLines(script, new Map(), [scene()]);
+  const inner = sl.flatMap((s) => s.lines)[1].startMs;
+  applyMasterOffsets(sl, [[0, 5000, 9000]]);
+  const sLines = sl.flatMap((s) => s.lines);
+  assert.equal(sLines[1].startMs, inner + 5000);
+  assert.equal(sLines[1].approx, true);
+  const st = readFileSync("src/lib/services/audioStitchingService.ts", "utf8");
+  assert.match(st, /lineStarts: plannedLines\.map/, "the stitcher records where each clip sits");
 });
 ok("measurements are matched to the file their job produced", () => {
   assert.equal(jobOutputFile({ finalAudioUrl: "a.mp3" }), "a.mp3");

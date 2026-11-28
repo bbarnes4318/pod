@@ -406,6 +406,40 @@ async function run() {
     assert(JSON.stringify(res.finalOrder) === JSON.stringify(["t3", "t1", "t2"]) && JSON.stringify(res.finalOrder) === JSON.stringify(written), "finalOrder == request == DB rows");
   });
 
+  // ---- The show's sound reaches the episode (closeout) ----
+  await check("show sound: a show episode with no sound choice inherits the show's style + density", async () => {
+    const db = makeFakeDb({ topics: [goodTopic("t1")], podcasts: [{ id: "pS", ownerId: "oA", productionConfig: { productionStyle: "clean", sfxDensity: "hype" } }] });
+    const res = await createEpisodeDraft({ mode: "manual", selectedTopicIds: ["t1"], ownerId: "oA", podcastId: "pS", hostIds: H }, { db });
+    const ep = db._episodes.get(res.episodeId!);
+    assert(ep?.soundDesign?.style === "clean" && ep.soundDesign.sfxDensity === "hype", `inherited: ${JSON.stringify(ep?.soundDesign)}`);
+  });
+  await check("show sound: the episode's own choice wins over the show's", async () => {
+    const db = makeFakeDb({ topics: [goodTopic("t1")], podcasts: [{ id: "pS", ownerId: "oA", productionConfig: { productionStyle: "clean", sfxDensity: "hype" } }] });
+    const res = await createEpisodeDraft({ mode: "manual", selectedTopicIds: ["t1"], ownerId: "oA", podcastId: "pS", hostIds: H, productionStyle: "full" }, { db });
+    const ep = db._episodes.get(res.episodeId!);
+    assert(ep?.soundDesign?.style === "full" && ep.soundDesign.sfxDensity === "hype", `override kept: ${JSON.stringify(ep?.soundDesign)}`);
+  });
+  await check("show sound: standalone and invalid stored styles add nothing", async () => {
+    const db = makeFakeDb({ topics: [goodTopic("t1"), goodTopic("t2")], podcasts: [{ id: "pX", ownerId: "oA", productionConfig: { productionStyle: "loud", sfxDensity: null } }] });
+    const a = await createEpisodeDraft({ mode: "manual", selectedTopicIds: ["t1"], ownerId: "oA", hostIds: H }, { db });
+    const b = await createEpisodeDraft({ mode: "manual", selectedTopicIds: ["t2"], ownerId: "oA", podcastId: "pX", hostIds: H }, { db });
+    assert(db._episodes.get(a.episodeId!)?.soundDesign == null && db._episodes.get(b.episodeId!)?.soundDesign == null, "nothing invented");
+  });
+  await check("show sound: the Studio show list carries each show's saved style", async () => {
+    const db = makeFakeDb({ podcasts: [{ id: "pS", ownerId: "oA", name: "S", verticals: [], teams: [], segmentCount: 3, hostIds: [], productionConfig: { productionStyle: "light" } }] });
+    const list = await getStudioPodcastsFor(ctxFor(db));
+    assert(list.podcasts[0]?.productionStyle === "light", `got ${list.podcasts[0]?.productionStyle}`);
+  });
+  await check("persist: approach workspace + sound override round-trip; older drafts still parse", async () => {
+    const db = makeFakeDb({});
+    const state = { mode: "manual", selectedTopicIds: ["t1"], targetTopicCount: 3, hostIds: H, activeStep: "show", approach: "producer", view: "approach", objective: "Deadline winners", overrides: { hosts: false, targetTopicCount: false, selectionPreferences: false, sound: true }, productionStyle: "clean" };
+    assert((await saveStudioDraft("oA", state, db as any)).ok, "save ok");
+    const loaded = await loadStudioDraft("oA", db as any);
+    assert(loaded?.approach === "producer" && loaded.view === "approach" && loaded.objective === "Deadline winners" && loaded.overrides.sound === true && loaded.productionStyle === "clean", "approach, view, objective and sound override restored");
+    const old = RundownDraftPersistSchema.safeParse({ mode: "manual", selectedTopicIds: [], targetTopicCount: 3, hostIds: H, overrides: { hosts: true, targetTopicCount: false, selectionPreferences: false } });
+    assert(old.success && old.data.view === undefined && old.data.overrides.sound === undefined, "a draft without view/sound still parses");
+  });
+
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);
 }

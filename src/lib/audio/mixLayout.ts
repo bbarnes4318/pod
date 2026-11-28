@@ -110,4 +110,32 @@ export function layoutLines(
   return out;
 }
 
+/**
+ * Move lines onto the CURRENT master's real clip positions, which the stitcher
+ * records as `lineStarts` ([lineIndex, startMs, durationMs]) in its job output.
+ * A line with its own clip gets that exact position. A line without one (inside
+ * a scene clip) keeps its in-clip offset, shifted by the same amount as the
+ * nearest preceding placed line, and keeps its approx flag. Lines edited since
+ * the master was rendered are still where the master has them. Mutates; returns
+ * true when any offsets were applied.
+ */
+export function applyMasterOffsets(segments: MixSegmentVM[], lineStarts: unknown): boolean {
+  if (!Array.isArray(lineStarts) || lineStarts.length === 0) return false;
+  const at = new Map<number, [number, number]>();
+  for (const r of lineStarts) if (Array.isArray(r) && r.length >= 3 && r.every((n) => typeof n === "number")) at.set(r[0], [r[1], r[2]]);
+  if (at.size === 0) return false;
+  let delta = 0;
+  for (const seg of segments) for (const l of seg.lines) {
+    const p = at.get(l.lineIndex);
+    if (p) {
+      delta = p[0] - l.startMs;
+      l.startMs = p[0];
+      if (l.voicedBy !== "scene") { l.durationMs = Math.max(1, p[1]); l.approx = false; }
+    } else {
+      l.startMs = Math.max(0, l.startMs + delta);
+    }
+  }
+  return true;
+}
+
 function range(a: number, b: number): number[] { const r: number[] = []; for (let i = a; i <= b; i++) r.push(i); return r; }

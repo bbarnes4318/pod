@@ -32,3 +32,9 @@
 
 /* ---- Search → the selected host on the Talent page ---- */
 .hostCard:target { outline: 2px solid var(--accent); outline-offset: 2px; scroll-margin-top: calc(var(--studio-topbar-h) + var(--studio-subbar-h) + var(--sp-4)); }
+
+/* Quick Start on phones: toggles and actions are tapped, not clicked. */
+@media (max-width: 720px), (pointer: coarse) {
+  .bizToggle { min-height: 44px; }
+  .qsActions > button { min-height: 44px; flex: 1 1 100%; }
+}
