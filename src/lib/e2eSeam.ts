@@ -64,3 +64,34 @@ export function shouldStubOutboundFetch(): boolean {
 export function shouldStubFish(): boolean {
   return e2eEnabled();
 }
+
+/**
+ * Stub the CHEMISTRY AUDITION's writer and voices in E2E only. Writing is an
+ * LLM call and voicing a TTS call, both paid external services the harness must
+ * never reach. Everything on our side still runs for real: auth, host loading
+ * and ownership, the scene shape check and normalisation, the plan rule on
+ * premium voices, the paid-call meter and in-flight lock, and the choice
+ * between one performed scene and line-by-line voicing. Inert in production:
+ * every call re-checks E2E_TEST_MODE.
+ */
+export function shouldStubAudition(): boolean {
+  return e2eEnabled();
+}
+
+const ga = globalThis as unknown as { __podE2EAuditionFailLines?: number[] };
+
+/** Arm line indices that the NEXT line-by-line audition voicing will fail
+ *  (consumed by that call), to exercise partial-failure recovery. */
+export function setAuditionVoiceFailures(lines: number[]): boolean {
+  if (!e2eEnabled()) return false;
+  ga.__podE2EAuditionFailLines = lines.filter((n) => Number.isInteger(n) && n >= 0);
+  return true;
+}
+
+/** Take (and clear) the armed failures. Always empty outside E2E mode. */
+export function takeAuditionVoiceFailures(): Set<number> {
+  if (!e2eEnabled()) return new Set();
+  const s = new Set(ga.__podE2EAuditionFailLines ?? []);
+  ga.__podE2EAuditionFailLines = [];
+  return s;
+}

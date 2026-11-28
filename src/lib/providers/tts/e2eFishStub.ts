@@ -5,7 +5,7 @@
 import { FISH_CREATE_MODEL_URL, FISH_VOICE_DESIGN_URL } from "./fishVoiceStudio";
 
 /** A short mono 16-bit WAV: a soft tone, different per take. */
-function toneWav(frequency: number, seconds = 1.2, sampleRate = 22050): Buffer {
+export function toneWav(frequency: number, seconds = 1.2, sampleRate = 22050): Buffer {
   const samples = Math.floor(seconds * sampleRate);
   const data = Buffer.alloc(samples * 2);
   for (let i = 0; i < samples; i++) {

@@ -14,7 +14,10 @@ import { AUDITION_STYLES, AUDITION_SUBJECTS, type AuditionScene, type AuditionSt
 import type { StudioHostVM } from "./talentModel";
 
 type Take = { id: number; scene: AuditionScene; facts: SceneFacts; audio: VoicedAudition | null };
-const voiceReady = (id: string) => !!id && !/^PLACEHOLDER[_-]/i.test(id);
+// The same rule the server applies before voicing (chemistryActions `voiced`):
+// a placeholder id or the silent stub engine is not a real voice.
+const voiceReady = (h: Pick<StudioHostVM, "ttsProvider" | "ttsVoiceId"> | undefined) =>
+  !!h && h.ttsProvider !== "stub" && !!h.ttsVoiceId && !/^PLACEHOLDER[_-]/i.test(h.ttsVoiceId);
 const SEAT_CLASS = ["chemSeatA", "chemSeatB", "chemSeatC"];
 
 export function ChemistryAudition({ hosts, onClose }: { hosts: StudioHostVM[]; onClose: () => void }) {
@@ -82,7 +85,7 @@ export function ChemistryAudition({ hosts, onClose }: { hosts: StudioHostVM[]; o
             const on = picked.includes(h.id);
             return (
               <button key={h.id} type="button" className={`chip${on ? " chip--on" : ""}`} aria-pressed={on} onClick={() => toggle(h.id)} disabled={!on && picked.length >= 3}>
-                {h.name}{!voiceReady(h.ttsVoiceId) && <span className="stageHint"> · no voice yet</span>}
+                {h.name}{!voiceReady(h) && <span className="stageHint"> · no voice yet</span>}
               </button>
             );
           })}
@@ -212,7 +215,7 @@ function ApplyToShow({ hostIds, hosts }: { hostIds: string[]; hosts: StudioHostV
   const [shows, setShows] = useState<{ id: string; name: string; hostIds: string[] }[] | null>(null);
   const [showId, setShowId] = useState("");
   const [state, setState] = useState<{ busy: boolean; msg: string | null; ok?: boolean }>({ busy: false, msg: null });
-  const offAir = useMemo(() => hostIds.filter((id) => { const h = hosts.find((x) => x.id === id); return !h?.isActive || !voiceReady(h.ttsVoiceId); }), [hostIds, hosts]);
+  const offAir = useMemo(() => hostIds.filter((id) => { const h = hosts.find((x) => x.id === id); return !h?.isActive || !voiceReady(h); }), [hostIds, hosts]);
   if (!shows) return <button type="button" className="btnGhost" onClick={async () => setShows(await listMyShows())}>Cast them on a show…</button>;
   if (!shows.length) return <span className="stageHint">You have no shows yet. Create one, then cast these hosts on it.</span>;
   return (
