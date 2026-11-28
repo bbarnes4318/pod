@@ -9,6 +9,7 @@ import { db } from "@/lib/db";
 import { currentUser } from "@/lib/currentUser";
 import { businessPodcastsEnabledFor } from "@/lib/business/intelligenceType";
 import { assertCanCreatePodcast } from "@/lib/services/entitlementService";
+import { chargePaidCall, lockRefusal, withInFlightLock } from "@/lib/rateLimit";
 import { getRoleLLMProvider } from "@/lib/providers/llm/factory";
 import { roleHasRealProvider } from "@/lib/providers/llm/routing";
 import { categoryOf, describeFailure, isBillingCategory, isConfigurationCategory } from "@/lib/providers/llm/errors";
@@ -31,6 +32,11 @@ type Result =
 export async function recommendShowSetup(descriptionRaw: string): Promise<Result> {
   const user = await currentUser();
   if (!user) return { success: false, error: "Please sign in to create a show." };
+  const run = await withInFlightLock(`quick-start:${user.id}`, 60_000, () => recommendFor(user, descriptionRaw));
+  return run.ok ? run.value : { success: false, error: lockRefusal(run.reason, "A recommendation is already being made. Wait for it to finish.") };
+}
+
+async function recommendFor(user: NonNullable<Awaited<ReturnType<typeof currentUser>>>, descriptionRaw: string): Promise<Result> {
 
   const description = String(descriptionRaw ?? "").trim().slice(0, 1200);
   if (description.length < 15) return { success: false, error: "Describe the show in a sentence or two first." };
@@ -50,6 +56,9 @@ export async function recommendShowSetup(descriptionRaw: string): Promise<Result
     select: { id: true, name: true, role: true },
   });
   const allowBusiness = businessPodcastsEnabledFor(user);
+
+  const refused = await chargePaidCall("quickStart", user.id);
+  if (refused) return { success: false, error: refused };
 
   let raw: unknown;
   try {

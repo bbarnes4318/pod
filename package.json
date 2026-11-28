@@ -158,6 +158,7 @@
     "test:audio-workspace": "tsx src/scripts/testAudioWorkspace.ts",
     "test:chemistry-audition": "tsx --conditions=react-server src/scripts/testChemistryAudition.ts",
     "test:executive-brief": "tsx --conditions=react-server src/scripts/testExecutiveBrief.ts",
+    "test:resource-protection": "tsx --conditions=react-server src/scripts/testResourceProtection.ts",
     "test:honest-controls": "tsx --conditions=react-server src/scripts/testHonestControls.ts",
     "test:scene-voiced-assets": "tsx --conditions=react-server src/scripts/testSceneVoicedAssets.ts",
     "test:published-artifacts": "tsx --conditions=react-server src/scripts/testPublishedArtifacts.ts",

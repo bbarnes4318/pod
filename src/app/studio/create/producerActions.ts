@@ -11,7 +11,7 @@
 // fails, the creator gets the deterministic brief built from stored research,
 // labelled as such, plus the reason the model was not used.
 
-import { consumeRateLimit, rateLimitMessage, withInFlightLock } from "@/lib/rateLimit";
+import { chargePaidCall, lockRefusal, withInFlightLock } from "@/lib/rateLimit";
 import { db } from "@/lib/db";
 import { currentUser } from "@/lib/currentUser";
 import { getRoleLLMProvider } from "@/lib/providers/llm/factory";
@@ -53,7 +53,7 @@ export async function proposeExecutiveBrief(input: ProposeBriefInput): Promise<P
   const user = await currentUser();
   if (!user) return { success: false, error: "Please sign in." };
   const run = await withInFlightLock(`brief:${user.id}`, 90_000, () => proposeFor(user, input));
-  return run.busy ? { success: false, error: "A brief is already being drafted. Wait for it to finish." } : run.value;
+  return run.ok ? run.value : { success: false, error: lockRefusal(run.reason, "A brief is already being drafted. Wait for it to finish.") };
 }
 
 async function proposeFor(user: { id: string; role: string }, input: ProposeBriefInput): Promise<ProposeBriefResult> {
@@ -75,8 +75,8 @@ async function proposeFor(user: { id: string; role: string }, input: ProposeBrie
   if (!roleHasRealProvider(ROLE)) return fallback("No AI model is set up for planning on this deployment, so this brief was built from your goal and the research on file.");
 
   // Counted only when the model is actually called; the deterministic brief is free.
-  const gate = await consumeRateLimit("briefDraft", user.id);
-  if (!gate.allowed) return { success: false, error: rateLimitMessage("briefDraft", gate.retryAfterSeconds) };
+  const refused = await chargePaidCall("briefDraft", user.id);
+  if (refused) return { success: false, error: refused };
 
   let raw: unknown;
   const llm = getRoleLLMProvider(ROLE);

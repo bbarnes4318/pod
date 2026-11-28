@@ -417,6 +417,7 @@ QUALITY_STEPS=(
   "audio-workspace|npm run test:audio-workspace"
   "chemistry-audition|npm run test:chemistry-audition"
   "executive-brief|npm run test:executive-brief"
+  "resource-protection|npm run test:resource-protection"
   "semantic-repetition|npm run test:semantic-repetition"
   "opening-chapter-integrity|npm run test:opening-chapter-integrity"
   "story-clustering|npm run test:story-clustering"

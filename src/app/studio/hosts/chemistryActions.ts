@@ -8,7 +8,7 @@
 //      (Fish), otherwise line by line on each host's own engine.
 // Plus assignShowHosts, to put a pairing on a show. Nothing else is saved.
 
-import { consumeRateLimit, rateLimitMessage, withInFlightLock } from "@/lib/rateLimit";
+import { chargePaidCall, lockRefusal, withInFlightLock } from "@/lib/rateLimit";
 import { assertPremiumVoiceAllowed } from "@/lib/services/entitlementService";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
@@ -50,7 +50,7 @@ export async function writeChemistryScene(input: { hostIds: string[]; subjectId:
   const user = await currentUser();
   if (!user) return { success: false, error: "Please sign in." };
   const run = await withInFlightLock(`audition-write:${user.id}`, 90_000, () => writeFor(user, input));
-  return run.busy ? { success: false, error: "A scene is already being written. Wait for it to finish." } : run.value;
+  return run.ok ? run.value : { success: false, error: lockRefusal(run.reason, "A scene is already being written. Wait for it to finish.") };
 }
 
 async function writeFor(user: { id: string }, input: Parameters<typeof writeChemistryScene>[0]): Promise<
@@ -69,8 +69,8 @@ async function writeFor(user: { id: string }, input: Parameters<typeof writeChem
     settings: settingsFromHost({ role: h.role, worldview: h.worldview, speakingStyle: h.speakingStyle, intensityLevel: h.intensityLevel, argumentPatterns: h.argumentPatterns, bannedPhrases: h.bannedPhrases, catchphrases: h.catchphrases, performanceProfile: h.performanceProfile }),
   }));
   const ids = hosts.map((h) => h.id);
-  const gate = await consumeRateLimit("auditionWrite", user.id);
-  if (!gate.allowed) return { success: false, error: rateLimitMessage("auditionWrite", gate.retryAfterSeconds) };
+  const refused = await chargePaidCall("auditionWrite", user.id);
+  if (refused) return { success: false, error: refused };
   const llm = getRoleLLMProvider(ROLE);
   try {
     const { systemPrompt, prompt } = buildAuditionPrompt(hosts, subject, input.style);
@@ -107,7 +107,7 @@ export async function voiceChemistryScene(scene: AuditionScene, onlyLines?: numb
   const user = await currentUser();
   if (!user) return { success: false, error: "Please sign in." };
   const run = await withInFlightLock(`audition-voice:${user.id}`, 180_000, () => voiceFor(user, scene, onlyLines));
-  return run.busy ? { success: false, error: "A scene is already being voiced. Wait for it to finish." } : run.value;
+  return run.ok ? run.value : { success: false, error: lockRefusal(run.reason, "A scene is already being voiced. Wait for it to finish.") };
 }
 
 async function voiceFor(user: { id: string }, scene: AuditionScene, onlyLines?: number[]): Promise<{ success: true; audio: VoicedAudition } | Fail> {
@@ -126,8 +126,11 @@ async function voiceFor(user: { id: string }, scene: AuditionScene, onlyLines?: 
     const allowed = await assertPremiumVoiceAllowed(user.id, engine);
     if (!allowed.ok) return { success: false, error: allowed.error };
   }
-  const gate = await consumeRateLimit("auditionVoice", user.id);
-  if (!gate.allowed) return { success: false, error: rateLimitMessage("auditionVoice", gate.retryAfterSeconds) };
+  // Charged per character actually sent (TTS bills by character); a recovery pass pays only for its lines.
+  const wantedForCost = Array.isArray(onlyLines) && onlyLines.length ? new Set(onlyLines) : null;
+  const chars = clean.lines.reduce((n, l, i) => (wantedForCost && !wantedForCost.has(i) ? n : n + l.text.length), 0);
+  const refused = await chargePaidCall("auditionVoice", user.id, Math.max(1, chars));
+  if (refused) return { success: false, error: refused };
   const byId = new Map(loaded.rows.map((h) => [h.id, h]));
   const seat = new Map(ids.map((id, i) => [id, i]));
   const sceneEngine = engines.size === 1 ? [...engines][0] : null;
