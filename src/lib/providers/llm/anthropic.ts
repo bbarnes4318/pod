@@ -647,8 +647,14 @@ export class AnthropicLLMProvider implements LLMProvider {
       const first = content.indexOf("{");
       const last = content.lastIndexOf("}");
       if (first !== -1 && last > first) {
+        const body = content.slice(first, last + 1);
         try {
-          return JSON.parse(content.slice(first, last + 1)) as T;
+          return JSON.parse(body) as T;
+        } catch {
+          // fall through: instruction-mode replies sometimes put a raw line break inside a string
+        }
+        try {
+          return JSON.parse(escapeRawControlCharsInStrings(body)) as T;
         } catch (innerErr: any) {
           console.error(`[Anthropic] Failed to parse JSON reply (${describe()})`);
           // The parser's message quotes a snippet of the reply; keep its position only.
@@ -659,6 +665,31 @@ export class AnthropicLLMProvider implements LLMProvider {
       throw new Error("[Anthropic] Failed to parse output as valid JSON: no JSON object found in response.");
     }
   }
+}
+
+/**
+ * Escapes raw control characters (U+0000–U+001F) that appear INSIDE JSON string
+ * literals, e.g. an unescaped newline in a long prose field. Characters outside
+ * strings (normal whitespace between tokens) are left alone, so valid JSON is unchanged.
+ */
+export function escapeRawControlCharsInStrings(text: string): string {
+  let out = "";
+  let inString = false;
+  let escaped = false;
+  for (const ch of text) {
+    const code = ch.charCodeAt(0);
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      else if (code < 0x20) {
+        out += ch === "\n" ? "\\n" : ch === "\r" ? "\\r" : ch === "\t" ? "\\t" : `\\u${code.toString(16).padStart(4, "0")}`;
+        continue;
+      }
+    } else if (ch === '"') inString = true;
+    out += ch;
+  }
+  return out;
 }
 
 export default AnthropicLLMProvider;

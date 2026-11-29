@@ -2,7 +2,7 @@
 // validator with ONE repair request. Before this, both were silently dropped and
 // the dossier writer failed live: "verifiedStatistics: Expected array, received object".
 import assert from "node:assert";
-import { AnthropicLLMProvider, anthropicSupportsJsonOutputs, toAnthropicJsonSchema } from "../lib/providers/llm/anthropic";
+import { AnthropicLLMProvider, anthropicSupportsJsonOutputs, escapeRawControlCharsInStrings, toAnthropicJsonSchema } from "../lib/providers/llm/anthropic";
 
 async function main() {
   process.env.ANTHROPIC_API_KEY = "sk-ant-test-key-not-real";
@@ -98,7 +98,24 @@ async function main() {
   assert.ok(bodies.length <= 3, `at most the budget (${bodies.length})`);
   delete process.env.ANTHROPIC_STRUCTURED_MAX_REQUESTS;
 
-  console.log("ok  anthropic structured output: native JSON format, validator honoured, one repair, schema-only 400 fallback, truncation, request budget");
+  // Live defect (debate_architect): an instruction-mode reply with a raw line break
+  // INSIDE a string failed with "Bad control character in string literal".
+  const NL = String.fromCharCode(10), TAB = String.fromCharCode(9);
+  const raw = '{"beat":"line one' + NL + 'line two' + TAB + 'end","n":[1,' + NL + '2]}';
+  assert.throws(() => JSON.parse(raw), /control character/i, "fixture reproduces the defect");
+  bodies.length = 0;
+  globalThis.fetch = (async (_u: any, init: any) => {
+    bodies.push(JSON.parse(init.body));
+    return new Response(JSON.stringify({ content: [{ type: "text", text: raw }], stop_reason: "end_turn", usage: {} }), { status: 200 });
+  }) as typeof fetch;
+  const cc = await p.generateStructuredOutput<{ beat: string; n: number[] }>({ prompt: "x" });
+  assert.equal(cc.beat, "line one" + NL + "line two" + TAB + "end", "raw control characters kept as text");
+  assert.deepEqual(cc.n, [1, 2], "whitespace between tokens untouched");
+  assert.equal(bodies.length, 1, "no extra paid request");
+  const valid = '{"a":"x\\"y","b":"\\n"}';
+  assert.equal(escapeRawControlCharsInStrings(valid), valid, "valid JSON (escaped quotes, escape sequences) unchanged");
+
+  console.log("ok  anthropic structured output: native JSON format, validator honoured, one repair, schema-only 400 fallback, truncation, request budget, raw control characters");
 }
 
 main().catch((e) => { console.error("FAIL", e); process.exit(1); });
