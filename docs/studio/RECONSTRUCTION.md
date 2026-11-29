@@ -7,7 +7,152 @@ every milestone. Continue from here; do not restart the design.
 
 ---
 
-## 0. Closeout status (2026-11-28) — read this first
+## 00. Production verification and closeout (2026-11-29) — read this first
+
+Branch `closeout/production-verification` from `main` @ `6454478` (#182).
+Supersedes the "Production verification", "Known limits", cost and "Owner
+actions" parts of section 0 below. Everything here was checked read-only.
+
+### Production (verified 2026-11-29 01:30 UTC)
+
+| Check | Result | How |
+| --- | --- | --- |
+| Web commit | `6454478` (= `main`, #182) | `/api/readiness` `commit`; container image tag |
+| Worker commit | `6454478` | worker container image tag + its boot log `BUILD COMMIT` |
+| Deploy rows | web + worker `finished` 01:21:57 for `6454478`; both containers up | coolify-db queue + `docker ps` (SSH, read-only) |
+| Database / Redis | pass / pass (worker log: Redis configured, schedulers registered, no orphaned jobs) | readiness, worker log |
+| Migrations | **47 found, "Database schema is up to date!"** | `npx prisma migrate status` inside the web container |
+| ffmpeg / ffprobe | pass | readiness |
+| Test seams (`E2E_TEST_MODE`) | disabled | readiness `test_seams` |
+| Storage | S3 config present; bucket CORS correct (below) | readiness, S3 API |
+| Model routing | `legacy`, 18 roles ready: Sonnet 5 for writing roles, **Opus 5** for verification, rewrite, fact-check, judges | readiness `llm_role_routing` |
+| Warnings | optional `LLM_MODEL_VERIFICATION` unset; `FISH_MODEL` unset on **web** only (worker `s2.1-pro-free`; web code defaults to the same model) | readiness, container env names |
+
+Migration check fixed on this branch: readiness used to report only the newest
+applied row. It now **fails** naming any required migration
+(`MIGRATION_CHECKPOINTS`, which CI keeps equal to `prisma/migrations`) that is
+not applied, even if a later one is. Test: `testDeploymentContract` 25/25.
+
+### Waveform storage
+
+- Bucket `take-machine-media` **now has a CORS rule**, applied outside this
+  repo since the last check: origin `https://podcast.hopwhistle.com` only,
+  GET/HEAD, header `Range`, max age 3600. That is the narrowest rule that
+  works. Nothing was changed by this session.
+- Checked: the app origin gets `Access-Control-Allow-Origin`; a foreign
+  origin (`evil.example.com`) gets none; preflight with `Range` passes. In a
+  real browser on `https://podcast.hopwhistle.com`, a CORS `fetch` of a bucket
+  MP3 returned `type: cors`, status 200, and `decodeAudioData` decoded it. This is the
+  waveform's exact read path.
+- Fixed: the bucket sends no `Vary: Origin`, so the copy the `<audio>`
+  element caches (fetched without Origin) carries no CORS header and could fail
+  the waveform's read. `MixWaveform` now fetches with `cache: "no-store"`.
+- **Not verified:** clicking through seek and render switching in the logged-in
+  Studio (needs the owner's sign-in; Playwright covered these with fixtures).
+  The episode-page player still draws its pseudo-waveform for bucket URLs (it
+  only decodes same-origin audio); the Mix view draws the real one.
+- Noticed: the production bucket holds `audio-assets/owners/e2e-user-a/...`
+  objects, i.e. test-harness uploads (tiny, private paths). The local `.env`
+  points at the production bucket.
+
+### Resource protection: closed
+
+`withInFlightLock` now carries its lock-loss signal in AsyncLocalStorage
+(`providers/llm/paidCallSignal.ts`). Before **every** model HTTP request
+(first try, network/429 retries, the structured-output repair) the Anthropic
+and OpenAI-compatible providers check it. The role router checks it before each
+fallback model and never treats it as a fallback failure. Retry back-off ends
+the moment the lock is lost. A request already in flight finishes (it is paid
+for either way). If any request was refused, the lock returns a new `lost`
+outcome with its own message ("…no further AI calls were made and nothing was
+saved. Try again in a minute."), even when the caller had turned the error into
+its own text. No extra model requests; the bounded repair is unchanged when the
+lock is held.
+
+Tests (`testResourceProtection`, 38/38, fake fetch): lost during the first request → 1
+request, not 2, outcome `lost`; lost before the call → 0 requests; lock held →
+first try + repair = 2 requests, same error; no lock → unchanged; a 429 with
+`retry-after: 30` ends in < 5 s with 1 request; router guard present. With the
+guard disabled, the first two fail ("got 2"). Also ran:
+`testAnthropicStructuredSchema` ok, `testAnthropicRequestTimeout` ok,
+`tsc --noEmit` exit 0. CI: pending, to be run on the server.
+
+### Live-provider acceptance run: prepared, **not authorised, not run**
+
+Configured prices (prod env `LLM_PRICE_*`) match Anthropic's published rates:
+Opus 5 $5 in / $25 out, Sonnet 5 $2 / $10 per million tokens.
+
+| Stage | Provider | Conservative max |
+| --- | --- | --- |
+| Sports 5-min episode: brief, seven-role script (Sonnet), verification + fact-check + judges (Opus), possible rewrite | Anthropic | $2.00 |
+| Business: discovery + research at QUICK depth (code estimate $0.75 incl. ≤3 Exa searches at ~$0.008), dossier, brief, script, independent fact-check | Anthropic + Exa | $2.90 |
+| Second brief (regenerate one section) | Anthropic | $0.10 |
+| Chemistry audition write | Anthropic | $0.10 |
+| One affected-line regeneration | Fish only | — |
+| Retry headroom | | $0.90 |
+| **Model total** | | **≤ $6.00** (expected $3–5) |
+| Fish scenes: 2 × ~4,500 chars × up to 2 takes + ~2,000 audition + 1 line | Fish `s2.1-pro-free` | ≈ 20,000 chars |
+
+Credits checked read-only (balances only; no secret was printed):
+- **Fish (prod key): $3.19 API credit, `has_credit: true`.** A 250,000-unit
+  package (249,370 left) shows `finished_at` 2026-11-23, so treat it as
+  ended. The app has no Fish price set; check Fish's per-character rate for
+  `s2.1-pro-free` on the Fish dashboard. At ≤ $150 per million characters,
+  20,000 characters fit in $3.19.
+- **Anthropic: the prod key is valid** (`GET /v1/models` 200). The balance
+  can't be read with an API key. Check it in the Anthropic Console.
+
+How spend is tracked and limited:
+- Tracked: every model call writes an `[LLMCost]` line and the job's
+  `llmCost` ledger (per stage, priced with the rates above). Business research
+  records `estProviderCostUsd` for Exa. Fish characters are the scene text
+  lengths.
+- Limited: the app has **no dollar cap**, only per-user rate limits, one
+  in-flight call per action, and per-call request budgets. The run would go
+  one step at a time, adding up the ledger after each step and stopping before
+  any step that could cross $6. The only hard cap is a spend limit in the
+  Anthropic Console (owner sets it; recommended $10 for the day).
+- Expensive stages: script generation (seven roles), Opus verification /
+  fact-check / judges, a rewrite pass if a judge rejects, business research,
+  Fish multi-take scenes.
+- Running it means writing to production (a private test show, episodes, audio)
+  and signing in to Studio. Both need the owner. Nothing is published:
+  test episodes stay unpublished and out of RSS.
+
+### Remaining limitations
+
+- Live provider run, its costs, recordings and the audio quality review: not done (needs authorisation).
+- Seek/render switching in the logged-in Studio against production storage: not clicked through.
+- Episode-page waveform for bucket audio is the pseudo-waveform (Mix view is real).
+- The app has no dollar spend cap of its own.
+- Fish voice calls (auditions) stop on lock loss through their own signal checks; a TTS request already in flight finishes.
+
+### Owner actions
+
+1. Merge this PR. If it is a draft, click **Ready for review**, then
+   **Merge**. Web and worker redeploy by themselves. No migration, no new
+   variable.
+2. After about 5 minutes, open https://podcast.hopwhistle.com/api/readiness:
+   `commit` = the merge commit, and `migrations` says
+   `All 47 required migrations applied`.
+3. Optional: in Coolify → **take-machine-web** → Environment Variables, add
+   `FISH_MODEL` = `s2.1-pro-free` (same as the worker), then **Redeploy**
+   web. This only clears a readiness warning.
+4. To authorise the live run, reply with a model budget (suggested **$6**)
+   and confirm Fish usage up to ~20,000 characters. Before that, set an
+   Anthropic Console spend limit and check the balance there.
+5. Optional cleanup: the `audio-assets/owners/e2e-user-a/` test files in the
+   production bucket can be deleted from the Hetzner console.
+
+### Rollback
+
+Revert the merge commit on `main` (GitHub → the merged PR → **Revert** →
+merge the revert PR). Both services redeploy the previous code. No migration,
+data or storage change is involved, so nothing else needs undoing.
+
+---
+
+## 0. Closeout status (2026-11-28) — superseded in part by section 00
 
 Branch `feat/final-closeout` from `main` @ `33ac863` (#180). This section
 supersedes "Part 6 acceptance record" below. **Final tested commit: `0dcb4e7`**
