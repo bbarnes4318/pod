@@ -9,7 +9,7 @@ every milestone. Continue from here; do not restart the design.
 
 ## 00. Production verification and closeout (2026-11-29) — read this first
 
-Branch `closeout/production-verification` from `main` @ `6454478` (#182).
+Branch `closeout/production-verification`, rebased on `main` @ `799e355` (#183). Production was verified on `6454478` (#182); #183 merged afterwards and deploys with or before this branch.
 Supersedes the "Production verification", "Known limits", cost and "Owner
 actions" parts of section 0 below. Everything here was checked read-only.
 
@@ -44,13 +44,14 @@ not applied, even if a later one is. Test: `testDeploymentContract` 25/25.
   real browser on `https://podcast.hopwhistle.com`, a CORS `fetch` of a bucket
   MP3 returned `type: cors`, status 200, and `decodeAudioData` decoded it. This is the
   waveform's exact read path.
-- Fixed: the bucket sends no `Vary: Origin`, so the copy the `<audio>`
-  element caches (fetched without Origin) carries no CORS header and could fail
-  the waveform's read. `MixWaveform` now fetches with `cache: "no-store"`.
+- #183 (merged meanwhile) lets both the episode player and the Mix view
+  decode audio from the trusted storage origin (`src/lib/audioOrigin.ts`).
+- Fixed on this branch: the bucket sends no `Vary: Origin`, so the copy the
+  `<audio>` element caches (fetched without Origin) carries no CORS header and
+  could fail the waveform's read. The shared `readAudioForWaveform` now fetches
+  with `cache: "no-store"` (`testWaveformOrigin` 9/9 asserts it).
 - **Not verified:** clicking through seek and render switching in the logged-in
   Studio (needs the owner's sign-in; Playwright covered these with fixtures).
-  The episode-page player still draws its pseudo-waveform for bucket URLs (it
-  only decodes same-origin audio); the Mix view draws the real one.
 - Noticed: the production bucket holds `audio-assets/owners/e2e-user-a/...`
   objects, i.e. test-harness uploads (tiny, private paths). The local `.env`
   points at the production bucket.
@@ -123,7 +124,6 @@ How spend is tracked and limited:
 
 - Live provider run, its costs, recordings and the audio quality review: not done (needs authorisation).
 - Seek/render switching in the logged-in Studio against production storage: not clicked through.
-- Episode-page waveform for bucket audio is the pseudo-waveform (Mix view is real).
 - The app has no dollar spend cap of its own.
 - Fish voice calls (auditions) stop on lock loss through their own signal checks; a TTS request already in flight finishes.
 
