@@ -71,3 +71,9 @@ label.planChoice { flex-direction: row; }
   .createLayout input[type="checkbox"][data-testid^="pick-"] { width: 24px !important; height: 24px !important; }
   .createLayout .checkBox { width: 24px; height: 24px; }
 }
+/* Phone width: four 44px controls beside the title left the text ~50px wide
+   (one word per line). Put the controls on their own line under the story. */
+@media (max-width: 560px) {
+  .createLayout .trayRow { flex-wrap: wrap; }
+  .createLayout .trayRow .trayControls { flex-basis: 100%; justify-content: flex-end; }
+}

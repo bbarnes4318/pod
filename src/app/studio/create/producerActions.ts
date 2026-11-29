@@ -15,7 +15,10 @@ import { lockRefusal, withInFlightLock } from "@/lib/rateLimit";
 import { currentUser } from "@/lib/currentUser";
 import { draftExecutiveBriefFor, type ProposeBriefInput, type ProposeBriefResult } from "@/lib/studio/executiveProducer";
 
-export type { ProposeBriefInput, ProposeBriefResult };
+// No type re-exports here: Next compiles every export of a "use server" module
+// as a server reference, so `export type { ProposeBriefInput }` became a runtime
+// reference to a value that does not exist ("ProposeBriefInput is not defined")
+// and every brief draft failed. Import the types from executiveProducer.
 
 /** Auth, then one draft per user at a time (a double click or second tab can't
  *  buy a second model call), then the hourly per-user ceiling on model calls. */

@@ -71,7 +71,7 @@ export default function RundownTray({
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={(e) => { e.preventDefault(); if (dragFrom.current !== null && dragFrom.current !== i) onReorder(dragFrom.current, i); dragFrom.current = null; }}
                 style={{ padding: "0.55rem 0.7rem" }}>
-                <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
+                <div className="trayRow" style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
                   <span aria-hidden="true" style={{ color: "var(--text-muted)", cursor: "grab" }} title="Drag to reorder">⠿</span>
                   <span className="scoreBadge" aria-hidden="true" style={{ width: 26, textAlign: "center", flexShrink: 0 }}>{i + 1}</span>
                   <button type="button" aria-expanded={expanded} aria-controls={panelId} data-testid={`tray-expand-${t.id}`}

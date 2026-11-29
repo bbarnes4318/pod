@@ -10,7 +10,8 @@
 // was built from stored research without one.
 
 import React, { useState } from "react";
-import { proposeExecutiveBrief, type ProposeBriefInput } from "./producerActions";
+import { proposeExecutiveBrief } from "./producerActions";
+import type { ProposeBriefInput } from "@/lib/studio/executiveProducer";
 import { BRIEF_SECTIONS, SECTION_LABEL, type BriefSection, type ExecutiveBrief } from "@/lib/studio/executiveBrief";
 
 type Ctx = Omit<ProposeBriefInput, "section" | "current">;

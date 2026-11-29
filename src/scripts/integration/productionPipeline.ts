@@ -770,7 +770,19 @@ async function waitJob(dbi: any, jobType: string, scriptId: string, since: Date,
 async function settle(dbi: any, episodeId: string) {
   const scriptIds = (await dbi.script.findMany({ where: { episodeId }, select: { id: true } })).map((x: any) => x.id as string);
   await waitFor("production queue idle for the episode", async () => {
-    const running = await dbi.jobLog.count({ where: { status: { in: ["running", "submitted"] }, createdAt: { gte: new Date(Date.now() - 30 * 60_000) }, OR: [{ input: { path: ["episodeId"], equals: episodeId } }, ...scriptIds.map((id: string) => ({ input: { path: ["scriptId"], equals: id } }))] } });
+    const open = await dbi.jobLog.findMany({ where: { status: { in: ["running", "submitted"] }, createdAt: { gte: new Date(Date.now() - 30 * 60_000) }, OR: [{ input: { path: ["episodeId"], equals: episodeId } }, ...scriptIds.map((id: string) => ({ input: { path: ["scriptId"], equals: id } }))] } });
+    // `submitted` is an immutable enqueue event (podcastQueue.ts): once the
+    // worker picks the job up it writes a newer row with the same queueJobId,
+    // and the submitted row stays as it is. It is pending only until then.
+    let running = 0;
+    for (const r of open) {
+      const qid = (r.input as any)?.queueJobId;
+      if (r.status === "submitted" && qid) {
+        const later = await dbi.jobLog.count({ where: { id: { not: r.id }, createdAt: { gte: r.createdAt }, input: { path: ["queueJobId"], equals: qid } } });
+        if (later > 0) continue;
+      }
+      running++;
+    }
     const ep = await dbi.episode.findUniqueOrThrow({ where: { id: episodeId } });
     return running === 0 && !["audio_stitching", "tts_generating", "generating_assets"].includes(ep.status);
   }, 300_000);

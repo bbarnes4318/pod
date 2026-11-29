@@ -283,4 +283,52 @@ test.describe(`Studio screenshots, states — ${PHASE}`, () => {
     await expect(page.locator(".studioDock")).toBeVisible();
     await shoot(page, `state-dock-episode-${width}`, false);
   });
+
+  // Closeout screens whose new parts only appear after an interaction.
+  test("quick start proposal (sound style + team recommendations)", async ({ page }, testInfo) => {
+    const width = testInfo.project.use.viewport?.width ?? 0;
+    // Quick Start offers only migration-seeded teams, which `prisma db push`
+    // does not create; add the migration's rows so the team picker is real
+    // (same fixture as studio-closeout.spec).
+    const db = e2eDb();
+    const addedLeague = !(await db.league.findUnique({ where: { id: "NFL" } }));
+    if (addedLeague) await db.league.create({ data: { id: "NFL", name: "National Football League", sport: "Football", slug: "nfl" } });
+    const addedTeam = !(await db.team.findUnique({ where: { id: "seed:nfl:kc" } }));
+    if (addedTeam) await db.team.create({ data: { id: "seed:nfl:kc", leagueId: "NFL", name: "Kansas City Chiefs", city: "Kansas City", abbreviation: "KC", slug: "nfl-kansas-city-chiefs-seed" } as any });
+    try {
+      await page.goto("/studio/shows/new", { waitUntil: "domcontentloaded" });
+      await settle(page);
+      await page.getByTestId("quick-start").getByRole("textbox").fill("A weekly NFL show where two friends put every Kansas City Chiefs coaching decision on trial.");
+      await page.getByRole("button", { name: "Recommend a setup" }).click();
+      await expect(page.getByTestId("quick-start-proposal")).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByTestId("quick-start-teams")).toBeVisible();
+      await shoot(page, `state-quickstart-proposal-${width}`);
+    } finally {
+      if (addedTeam) await db.team.delete({ where: { id: "seed:nfl:kc" } }).catch(() => {});
+      if (addedLeague) await db.league.delete({ where: { id: "NFL" } }).catch(() => {});
+    }
+  });
+
+  test("rundown with the approved brief", async ({ page }, testInfo) => {
+    const width = testInfo.project.use.viewport?.width ?? 0;
+    await page.goto("/studio/create", { waitUntil: "domcontentloaded" });
+    await page.locator('[data-testid="save-status"]').waitFor({ state: "attached", timeout: 30_000 });
+    const discard = page.getByTestId("discard-draft");
+    if (await discard.isVisible().catch(() => false)) {
+      await discard.click();
+      await page.getByTestId("discard-confirm").click();
+      await page.locator('[data-testid="save-status"]').waitFor({ state: "attached", timeout: 30_000 });
+    }
+    await page.getByTestId("step-topics").click();
+    await page.getByTestId("open-producer").click();
+    await page.getByTestId("producer-objective").fill("Which contender is actually built for January");
+    await page.getByTestId("producer-prepare").click();
+    await expect(page.getByTestId("producer-proposal")).toBeVisible();
+    await page.getByTestId("exec-brief-draft").click();
+    await expect(page.getByTestId("exec-brief")).toBeVisible();
+    await page.getByTestId("step-topics").click();
+    await expect(page.getByTestId("rundown-brief-objective")).toBeVisible();
+    await settle(page);
+    await shoot(page, `state-rundown-brief-${width}`);
+  });
 });

@@ -32,41 +32,54 @@ async function freshCreate(page: Page) {
 test.describe("Studio closeout", () => {
   test("an accepted Quick Start recommendation (team + sound) is saved on the show and shown there", async ({ page }) => {
     const db = e2eDb();
-    const chiefs = await db.team.findUnique({ where: { id: "seed:nfl:kc" }, select: { id: true, name: true } });
-    test.skip(!chiefs, "the league seed (migration) has no Chiefs row in this database");
-
-    await page.goto("/studio/shows/new");
-    await page.getByTestId("quick-start").getByRole("textbox").fill("A weekly NFL show where two friends put every Kansas City Chiefs coaching decision on trial.");
-    await page.getByRole("button", { name: "Recommend a setup" }).click();
-    const proposal = page.getByTestId("quick-start-proposal");
-    await expect(proposal).toBeVisible({ timeout: 30_000 });
-
-    // The recommended team is offered (it exists in the league data) and selected.
-    const teams = page.getByTestId("quick-start-teams");
-    await expect(teams).toBeVisible();
-    await expect(teams.getByRole("button", { name: chiefs!.name })).toHaveAttribute("aria-pressed", "true");
-    // A sound-style picker is offered only when the library can voice more than clean.
-    const sound = page.getByTestId("quick-start-sound");
-    if (await sound.isVisible().catch(() => false)) await expect(sound).toHaveValue("clean");
-
-    await proposal.getByRole("button", { name: "Create this show" }).click();
-    await page.waitForURL(/\/studio\/shows\/(?!new)[^/?#]+$/, { timeout: 30_000 });
-    const podcastId = new URL(page.url()).pathname.split("/").pop()!;
-
+    // Quick Start offers only the migration-seeded league teams (ids "seed:…",
+    // quickStartActions.ts), which production has. The harness builds its schema
+    // with `prisma db push`, which runs no migration data, so this test adds
+    // exactly the migration's row (20260706150000_add_podcast_and_seed_teams)
+    // for its own run and removes it after. It used to skip here, every time.
+    const addedLeague = !(await db.league.findUnique({ where: { id: "NFL" } }));
+    if (addedLeague) await db.league.create({ data: { id: "NFL", name: "National Football League", sport: "Football", slug: "nfl" } });
+    const addedTeam = !(await db.team.findUnique({ where: { id: "seed:nfl:kc" } }));
+    if (addedTeam) await db.team.create({ data: { id: "seed:nfl:kc", leagueId: "NFL", name: "Kansas City Chiefs", city: "Kansas City", abbreviation: "KC", slug: "nfl-kansas-city-chiefs-seed" } as any });
+    test.info().annotations.push({ type: "fixture", description: `seed team added: ${addedTeam}, league added: ${addedLeague}` });
+    const chiefs = (await db.team.findUniqueOrThrow({ where: { id: "seed:nfl:kc" }, select: { id: true, name: true } }));
     try {
-      // Visible on the show…
-      await expect(page.getByTestId("show-sound-style")).toHaveText("Clean");
-      await expect(page.getByTestId("show-teams")).toContainText(chiefs!.name);
-      // …and really saved where production reads it.
-      const row = await db.podcast.findUnique({
-        where: { id: podcastId },
-        select: { teams: true, editorialConfig: { select: { teams: true } }, productionConfig: { select: { productionStyle: true } } },
-      });
-      expect(row?.teams).toEqual([chiefs!.id]);
-      expect(row?.editorialConfig?.teams).toEqual([chiefs!.id]);
-      expect(row?.productionConfig?.productionStyle).toBe("clean");
+      await page.goto("/studio/shows/new");
+      await page.getByTestId("quick-start").getByRole("textbox").fill("A weekly NFL show where two friends put every Kansas City Chiefs coaching decision on trial.");
+      await page.getByRole("button", { name: "Recommend a setup" }).click();
+      const proposal = page.getByTestId("quick-start-proposal");
+      await expect(proposal).toBeVisible({ timeout: 30_000 });
+
+      // The recommended team is offered (it exists in the league data) and selected.
+      const teams = page.getByTestId("quick-start-teams");
+      await expect(teams).toBeVisible();
+      await expect(teams.getByRole("button", { name: chiefs.name })).toHaveAttribute("aria-pressed", "true");
+      // A sound-style picker is offered only when the library can voice more than clean.
+      const sound = page.getByTestId("quick-start-sound");
+      if (await sound.isVisible().catch(() => false)) await expect(sound).toHaveValue("clean");
+
+      await proposal.getByRole("button", { name: "Create this show" }).click();
+      await page.waitForURL(/\/studio\/shows\/(?!new)[^/?#]+$/, { timeout: 30_000 });
+      const podcastId = new URL(page.url()).pathname.split("/").pop()!;
+
+      try {
+        // Visible on the show…
+        await expect(page.getByTestId("show-sound-style")).toHaveText("Clean");
+        await expect(page.getByTestId("show-teams")).toContainText(chiefs.name);
+        // …and really saved where production reads it.
+        const row = await db.podcast.findUnique({
+          where: { id: podcastId },
+          select: { teams: true, editorialConfig: { select: { teams: true } }, productionConfig: { select: { productionStyle: true } } },
+        });
+        expect(row?.teams).toEqual([chiefs.id]);
+        expect(row?.editorialConfig?.teams).toEqual([chiefs.id]);
+        expect(row?.productionConfig?.productionStyle).toBe("clean");
+      } finally {
+        await db.podcast.delete({ where: { id: podcastId } }).catch(() => {});
+      }
     } finally {
-      await db.podcast.delete({ where: { id: podcastId } }).catch(() => {});
+      if (addedTeam) await db.team.delete({ where: { id: "seed:nfl:kc" } }).catch(() => {});
+      if (addedLeague) await db.league.delete({ where: { id: "NFL" } }).catch(() => {});
     }
   });
 

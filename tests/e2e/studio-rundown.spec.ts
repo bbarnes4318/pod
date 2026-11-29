@@ -217,7 +217,8 @@ test.describe("Studio rundown — full flows", () => {
 
     // The autosaved draft records these as INHERITED, not overrides.
     const saved = await waitForDraft(E2E.userA.id, (s) => s.targetTopicCount === 4 && !!s.overrides);
-    expect(saved.overrides).toEqual({ hosts: false, targetTopicCount: false, selectionPreferences: false });
+    // `sound` joined the record when the show's sound style became inherited (closeout).
+    expect(saved.overrides).toEqual({ hosts: false, targetTopicCount: false, selectionPreferences: false, sound: false });
     expect(saved.teams).toEqual([E2E.teamChiefsName, E2E.teamEaglesName]);
 
     // Reload — values restore, still as inherited.
