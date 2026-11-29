@@ -92,7 +92,7 @@ const fmt = (ms: number) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 
-export default function MixView({ episodeId, initialVm }: { episodeId: string; initialVm?: MixVM }) {
+export default function MixView({ episodeId, initialVm, trustedAudioOrigins }: { episodeId: string; initialVm?: MixVM; trustedAudioOrigins?: string[] }) {
   const [vm, setVm] = useState<MixVM | null>(initialVm ?? null);
   const [loading, setLoading] = useState(!initialVm);
   const [note, setNote] = useState<string | null>(null);
@@ -281,7 +281,7 @@ export default function MixView({ episodeId, initialVm }: { episodeId: string; i
           <>
             <div className="mixLaneLabel">Master</div>
             <div className="mixWaveLane">
-              <MixWaveform url={vm.episodeAudioUrl} atFraction={posMs / vm.totalMs} onSeek={(f) => seekTo(f * vm.totalMs)} />
+              <MixWaveform url={vm.episodeAudioUrl} trustedOrigins={trustedAudioOrigins} atFraction={posMs / vm.totalMs} onSeek={(f) => seekTo(f * vm.totalMs)} />
             </div>
           </>
         )}

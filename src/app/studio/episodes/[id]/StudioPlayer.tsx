@@ -11,6 +11,7 @@
 // - Chapter markers from the script's segments; click to jump.
 
 import { PLAYER_SEEK, PLAYER_TIME } from "./playerBus";
+import { canReadAudio, readAudioForWaveform } from "@/lib/audioOrigin";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 export interface PlayerChapter {
@@ -32,7 +33,11 @@ interface Props {
   hostSpans: HostSpan[];
   hostNames: [string, string];
   episodeId?: string; // for the play-event beacon (Step 9b analytics)
+  /** Storage origins the waveform may be read from (server: trustedStorageOrigins()). */
+  trustedAudioOrigins?: string[];
 }
+
+const NO_ORIGINS: string[] = [];
 
 const SPEEDS = [1, 1.25, 1.5, 2, 0.75];
 // Canvas cannot consume a CSS custom property, so the tokens are READ from the
@@ -72,7 +77,7 @@ function pseudoPeaks(n: number, seed = 7): number[] {
   return out;
 }
 
-export default function StudioPlayer({ audioUrl, title, chapters, hostSpans, hostNames, episodeId }: Props) {
+export default function StudioPlayer({ audioUrl, title, chapters, hostSpans, hostNames, episodeId, trustedAudioOrigins = NO_ORIGINS }: Props) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   // Fire the play beacon at most once per mount (real "play" event, deduped
   // server-side per client/day). Fire-and-forget; never blocks playback.
@@ -99,37 +104,29 @@ export default function StudioPlayer({ audioUrl, title, chapters, hostSpans, hos
   const [current, setCurrent] = useState(0);
   const [speedIdx, setSpeedIdx] = useState(0);
   const [decoded, setDecoded] = useState(false);
+  // A string key: a fresh-but-equal array from a server refresh must not re-download the master.
+  const originsKey = trustedAudioOrigins.join(" ");
 
   // ---- Decode real waveform (best effort) ----
   //
-  // Only attempted for SAME-ORIGIN audio. Masters live in object storage on a
-  // different host that serves no Access-Control-Allow-Origin header, so this
-  // fetch could never succeed there — it failed on every single page load and
-  // logged two console errors ("Access to fetch at …" + "net::ERR_FAILED")
-  // while the catch below silently fell back to the pseudo waveform. The
-  // fallback was already the real behaviour; all the request added was noise in
-  // the console of anyone debugging something else.
-  //
-  // If a same-origin streaming proxy is added later this will light up on its
-  // own — the check is on the URL, not on a feature flag.
+  // Only attempted for same-origin audio or the app's own storage origin
+  // (whose bucket CORS allows this site) — see lib/audioOrigin.ts. Any other
+  // host is skipped without a request, so it can't spam the console with CORS
+  // errors (D-19). A new URL (render switch) aborts the read in flight; any
+  // failure keeps the pseudo waveform, playback is never affected.
   useEffect(() => {
     let cancelled = false;
-    const sameOrigin = (() => {
-      try {
-        return new URL(audioUrl, window.location.href).origin === window.location.origin;
-      } catch {
-        return false;
-      }
-    })();
-    if (!sameOrigin) return;
+    const ac = new AbortController();
+    const trusted = originsKey.split(" ").filter(Boolean);
+    if (!canReadAudio(audioUrl, window.location.origin, trusted)) return;
     (async () => {
       try {
-        const res = await fetch(audioUrl, { mode: "cors" });
-        if (!res.ok) return;
-        const buf = await res.arrayBuffer();
-        const AC: typeof AudioContext = (window.AudioContext || (window as any).webkitAudioContext);
-        const ctx = new AC();
-        const audio = await ctx.decodeAudioData(buf);
+        const read = await readAudioForWaveform(audioUrl, { pageOrigin: window.location.origin, trusted, signal: ac.signal });
+        if (!read.ok || cancelled) return;
+        // Offline context at a low rate: no autoplay warning, and a long
+        // master decodes in a fraction of the memory (same as MixWaveform).
+        const ctx = new OfflineAudioContext(1, 1, 8000);
+        const audio = await ctx.decodeAudioData(read.buf);
         const ch = audio.getChannelData(0);
         const buckets = 160;
         const per = Math.floor(ch.length / buckets);
@@ -147,15 +144,18 @@ export default function StudioPlayer({ audioUrl, title, chapters, hostSpans, hos
           peaksRef.current = peaks;
           setDecoded(true);
         }
-        ctx.close();
       } catch {
         /* keep pseudo waveform */
       }
     })();
     return () => {
       cancelled = true;
+      ac.abort();
+      // The next render's audio starts from the pseudo waveform, never the old render's peaks.
+      peaksRef.current = pseudoPeaks(160);
+      setDecoded(false);
     };
-  }, [audioUrl]);
+  }, [audioUrl, originsKey]);
 
   // ---- Draw ----
   const draw = useCallback(() => {
@@ -305,11 +305,10 @@ export default function StudioPlayer({ audioUrl, title, chapters, hostSpans, hos
   return (
     <div className="studioCard studioPlayer">
       {/* NOTE: no crossOrigin on the media element. Setting crossOrigin
-          forces the browser to CORS-validate the audio before playing, and the
-          media bucket doesn't return Access-Control-Allow-Origin — so the play
-          button silently failed. Plain-origin playback needs no CORS. The
-          waveform still attempts a CORS fetch below and falls back to the
-          pseudo-waveform if the bucket has no CORS policy. */}
+          forces the browser to CORS-validate the audio before playing, so any
+          gap in the bucket's CORS policy would silently break the play button.
+          Plain playback needs no CORS. The waveform reads the file separately
+          (trusted origins only) and falls back to the pseudo-waveform. */}
       <audio
         ref={audioRef}
         src={audioUrl}

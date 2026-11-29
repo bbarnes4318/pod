@@ -13,6 +13,7 @@ import { getEpisodeMixVM } from "@/lib/services/mixView";
 import { BriefSummary } from "./BriefSummary";
 import { readBrief, briefRundownGuide } from "@/lib/studio/executiveBrief";
 import StudioPlayer, { PlayerChapter, HostSpan } from "./StudioPlayer";
+import { trustedStorageOrigins } from "@/lib/audioOrigin";
 import EpisodeWorkspace, { WorkspaceTab } from "./EpisodeWorkspace";
 import EditorialGatePanel from "./EditorialGatePanel";
 import BusinessFactCheckPanel from "./BusinessFactCheckPanel";
@@ -78,6 +79,8 @@ export default async function EpisodePage({ params }: { params: Promise<{ id: st
     : [];
   // Mix / timeline view-model (real per-line audio + sound-design plan).
   const mixVm = script ? await getEpisodeMixVM(id) : null;
+  // The storage origin masters are served from: the only remote host the waveform may read.
+  const trustedAudioOrigins = trustedStorageOrigins();
 
   const audioSegments = script
     ? await db.audioSegment.findMany({ where: { scriptId: script.id }, select: { lineIndex: true, durationMs: true, hostId: true } })
@@ -378,7 +381,7 @@ export default async function EpisodePage({ params }: { params: Promise<{ id: st
               <div className="sectionHead mt-0">
                 <h2 className="sectionTitle">Mix and timeline</h2>
               </div>
-              <MixView episodeId={episode.id} initialVm={mixVm} />
+              <MixView episodeId={episode.id} initialVm={mixVm} trustedAudioOrigins={trustedAudioOrigins} />
             </div>
           )}
           {/* PR 4: safe sound-diversity decisions for the latest render. */}
@@ -448,6 +451,7 @@ export default async function EpisodePage({ params }: { params: Promise<{ id: st
           chapters={chaptersFrac}
           hostSpans={hostSpans}
           hostNames={[hostA.name, hostB.name]}
+          trustedAudioOrigins={trustedAudioOrigins}
         />
       )}
 

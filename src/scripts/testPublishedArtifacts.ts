@@ -70,18 +70,16 @@ check("D-18: garbage in does not produce garbage out", () => {
   assert(formatTime(-5) === "0:00", `negative -> ${formatTime(-5)}`);
 });
 
-check("D-19: the waveform decode is skipped for cross-origin audio", () => {
+check("D-19: the waveform decode is skipped for untrusted cross-origin audio", () => {
+  // The bucket now allows this site (CORS), so its origin is trusted; any other
+  // host is still skipped before a request. Full coverage: testWaveformOrigin.ts.
   const player = readFileSync(join(__dirname, "..", "app", "studio", "episodes", "[id]", "StudioPlayer.tsx"), "utf8");
-  assert(/const sameOrigin =/.test(player), "there must be an explicit same-origin determination");
-  assert(/if \(!sameOrigin\) return;/.test(player), "a cross-origin master must not be fetched at all");
-  assert(/window\.location\.origin/.test(player), "the check must compare against the page's real origin");
+  assert(/if \(!canReadAudio\(audioUrl, window\.location\.origin, trusted\)\) return;/.test(player), "an untrusted master must not be fetched at all");
 });
 
-check("D-19: the decode still runs when the audio IS same-origin", () => {
-  // The fix must not delete the feature — a same-origin proxy added later
-  // should light this up with no further change.
+check("D-19: the decode still runs for same-origin and trusted storage audio", () => {
   const player = readFileSync(join(__dirname, "..", "app", "studio", "episodes", "[id]", "StudioPlayer.tsx"), "utf8");
-  assert(/await fetch\(audioUrl, \{ mode: "cors" \}\)/.test(player), "the decode path must still exist");
+  assert(/readAudioForWaveform\(audioUrl/.test(player), "the decode path must still exist");
   assert(/decodeAudioData/.test(player), "the real waveform decode must still exist");
 });
 
