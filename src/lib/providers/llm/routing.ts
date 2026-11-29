@@ -36,6 +36,7 @@ import {
 import { NVIDIA_DEFAULT_BASE_URL } from "./nvidia";
 import { ZAI_DEFAULT_BASE_URL } from "./zai";
 import { withLlmAttribution } from "./costLedger";
+import { assertPaidCallAllowed, isPaidCallAborted } from "./paidCallSignal";
 import { XAI_DEFAULT_BASE_URL } from "./xai";
 import { MOONSHOT_DEFAULT_BASE_URL } from "./moonshot";
 import { GOOGLE_DEFAULT_BASE_URL } from "./google";
@@ -523,6 +524,8 @@ export class RoutedLLMProvider implements LLMProvider {
     for (let pass = 0; pass <= waitPasses; pass++) {
       rateLimitedThisPass = false;
       for (let i = 0; i < this.plan.candidates.length; i++) {
+        // A lost in-flight lock ends the chain: no next model is tried.
+        assertPaidCallAllowed();
         const candidate = this.plan.candidates[i];
         const next = this.plan.candidates[i + 1];
         const key = candidateKey(candidate);
@@ -593,6 +596,7 @@ export class RoutedLLMProvider implements LLMProvider {
             return r;
           });
         } catch (err) {
+          if (isPaidCallAborted(err)) throw err;
           const decision = fallbackDecision(err, candidate, next, policyCtx);
           failures.push(`${key} [${candidate.source}] failed (${decision.category}): ${describeFailure(err)}`);
           categories.push(decision.category);

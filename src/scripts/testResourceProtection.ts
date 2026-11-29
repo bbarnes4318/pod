@@ -4,8 +4,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
-  ADMIN_RATE_LIMITS, PAID_KINDS, PAID_UNAVAILABLE_MESSAGE,
-  chargePaidCall, consumeRateLimit, createMemoryLimiterStore, withInFlightLock,
+  ADMIN_RATE_LIMITS, LOCK_LOST_MESSAGE, PAID_KINDS, PAID_UNAVAILABLE_MESSAGE,
+  chargePaidCall, consumeRateLimit, createMemoryLimiterStore, lockRefusal, withInFlightLock,
 } from "../lib/rateLimit";
 
 let passed = 0;
@@ -214,6 +214,69 @@ async function main() {
     assert(auth >= 0 && lock > auth, "auth, then the brief:<user> lock");
     assert(body.indexOf("draftExecutiveBriefFor(", lock) > lock, "draftExecutiveBriefFor must run inside the lock");
   });
+
+  // ---- Lost lock stops model requests, including the structured repair ----
+  {
+    process.env.ANTHROPIC_API_KEY ??= "sk-ant-test-key-not-real";
+    const { AnthropicLLMProvider } = await import("../lib/providers/llm/anthropic");
+    const realFetch = globalThis.fetch;
+    // Every reply fails `validate`, so without the lock check the provider would
+    // send its one repair request. Each reply takes `delayMs` to arrive.
+    const fakeAnthropic = (delayMs: number) => {
+      const calls = { n: 0 };
+      globalThis.fetch = (async () => {
+        calls.n++;
+        await sleep(delayMs);
+        return new Response(JSON.stringify({ content: [{ type: "text", text: '{"stats":{}}' }], stop_reason: "end_turn", usage: {} }), { status: 200 });
+      }) as typeof fetch;
+      return calls;
+    };
+    const ask = () => new AnthropicLLMProvider("claude-sonnet-5").generateStructuredOutput({
+      prompt: "x", validate: (v: any) => (Array.isArray(v?.stats) ? null : "stats must be an array"),
+    });
+    try {
+      await check("lock lost DURING the first request: the structured repair is never sent, outcome is 'lost'", async () => {
+        const calls = fakeAnthropic(1300); // maxHoldMs 0 -> lock lost at the first renewal tick (1s)
+        // The caller swallows the error into its own message, as the real actions do.
+        const r = await withInFlightLock("repair", 1000, () => ask().catch(() => ({ success: false })), { redis: createMemoryLimiterStore(), maxHoldMs: 0 });
+        assert(calls.n === 1, `expected 1 HTTP request, got ${calls.n}`);
+        assert(!r.ok && r.reason === "lost", `expected lost, got ${JSON.stringify(r)}`);
+        assert(lockRefusal("lost", "busy") === LOCK_LOST_MESSAGE, "lost has its own recovery message");
+      });
+      await check("lock lost BEFORE the call: no request at all", async () => {
+        const calls = fakeAnthropic(0);
+        const r = await withInFlightLock("before", 1000, async () => { await sleep(1200); return ask(); }, { redis: createMemoryLimiterStore(), maxHoldMs: 0 });
+        assert(calls.n === 0 && !r.ok && r.reason === "lost", `calls=${calls.n} r=${JSON.stringify(r)}`);
+      });
+      await check("lock held: bounded repair still runs (2 requests) and its error is unchanged", async () => {
+        const calls = fakeAnthropic(0);
+        let msg = "";
+        const r = await withInFlightLock("held", 1000, () => ask().catch((e) => { msg = (e as Error).message; return "failed"; }), { redis: createMemoryLimiterStore() });
+        assert(calls.n === 2, `expected first try + one repair, got ${calls.n}`);
+        assert(r.ok && /after one repair/.test(msg), `r=${JSON.stringify(r)} msg=${msg}`);
+      });
+      await check("outside any lock nothing changes: repair runs", async () => {
+        const calls = fakeAnthropic(0);
+        await ask().catch(() => {});
+        assert(calls.n === 2, `got ${calls.n}`);
+      });
+      await check("a 429 back-off ends as soon as the lock is lost, without retrying", async () => {
+        let n = 0;
+        globalThis.fetch = (async () => { n++; return new Response("busy", { status: 429, headers: { "retry-after": "30" } }); }) as typeof fetch;
+        const t = Date.now();
+        const r = await withInFlightLock("backoff", 1000, () => ask().catch(() => "x"), { redis: createMemoryLimiterStore(), maxHoldMs: 0 });
+        assert(n === 1 && !r.ok && r.reason === "lost", `n=${n} r=${JSON.stringify(r)}`);
+        assert(Date.now() - t < 5000, "must not sit out the 30s retry-after");
+      });
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+    await check("the role router stops its fallback chain on a lost lock", async () => {
+      const src = fs.readFileSync(path.join(process.cwd(), "src/lib/providers/llm/routing.ts"), "utf8");
+      assert(/assertPaidCallAllowed\(\);\s*\n\s*const candidate = this\.plan\.candidates\[i\]/.test(src), "check before each candidate");
+      assert(/catch \(err\) \{\s*\n\s*if \(isPaidCallAborted\(err\)\) throw err;/.test(src), "an abort is never treated as a fallback-eligible failure");
+    });
+  }
 
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

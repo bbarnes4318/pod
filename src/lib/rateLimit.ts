@@ -20,6 +20,7 @@
 import { randomUUID } from "node:crypto";
 import { getRedisClient } from "./redis";
 import { e2eEnabled } from "./e2eSeam";
+import { runWithPaidCallSignal } from "./providers/llm/paidCallSignal";
 
 /**
  * Process-local stand-in with the same commands this file uses. Used ONLY when
@@ -105,6 +106,10 @@ export const PAID_KINDS: ReadonlySet<RateLimitKind> = new Set<RateLimitKind>([
 /** Shown when the limiter itself is down and a paid call was refused. */
 export const PAID_UNAVAILABLE_MESSAGE =
   "AI generation is briefly unavailable while a safety service reconnects, so nothing was charged. Try again in a minute. Editing and saving still work.";
+
+/** Shown when a request lost its in-flight lock and stopped before its next paid call. */
+export const LOCK_LOST_MESSAGE =
+  "This request was stopped part-way because a safety service lost track of it, so no further AI calls were made and nothing was saved. Try again in a minute.";
 
 export interface RateLimitResult {
   allowed: boolean;
@@ -215,7 +220,8 @@ export interface LockRedis {
   eval: (script: string, numKeys: number, ...args: (string | number)[]) => Promise<unknown>;
 }
 
-export type LockRun<T> = { ok: true; value: T } | { ok: false; reason: "busy" | "unavailable" };
+export type LockReason = "busy" | "unavailable" | "lost";
+export type LockRun<T> = { ok: true; value: T } | { ok: false; reason: LockReason };
 
 /**
  * Duplicate-request guard for paid calls: run `fn` only if no other request
@@ -271,7 +277,12 @@ export async function withInFlightLock<T>(
   }, Math.max(1_000, Math.floor(ttlMs / 3)));
   (renew as { unref?: () => void }).unref?.();
   try {
-    return { ok: true, value: await fn(lost.signal) };
+    // The signal also rides in AsyncLocalStorage, so every model request made
+    // inside `fn` (retries and structured repairs included) is refused once the
+    // lock is lost. If any was refused, the outcome is "lost", whatever `fn`
+    // made of the error.
+    const run = await runWithPaidCallSignal(lost.signal, () => fn(lost.signal));
+    return run.stopped ? { ok: false, reason: "lost" } : { ok: true, value: run.value };
   } finally {
     clearInterval(renew);
     // If this release times out, the lock still expires after ttlMs.
@@ -280,6 +291,7 @@ export async function withInFlightLock<T>(
 }
 
 /** User-facing copy for a lock refusal. */
-export function lockRefusal(reason: "busy" | "unavailable", busyMessage: string): string {
+export function lockRefusal(reason: LockReason, busyMessage: string): string {
+  if (reason === "lost") return LOCK_LOST_MESSAGE;
   return reason === "busy" ? busyMessage : PAID_UNAVAILABLE_MESSAGE;
 }

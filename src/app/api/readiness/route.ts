@@ -7,6 +7,7 @@ import {
   getRequiredProductionEnvChecklist,
   validateProviderSelection,
 } from "@/lib/services/productionEnvService";
+import { MIGRATION_CHECKPOINTS, missingMigrations } from "@/lib/services/migrationCheckpoints";
 
 export const dynamic = "force-dynamic";
 
@@ -136,14 +137,18 @@ export async function GET() {
       message: seamOn ? "E2E_TEST_MODE is set: test-only provider seams may be active." : "Test-only provider seams are disabled.",
     });
 
-    // 5c. Latest applied migration (name only), so a deploy can be checked
-    // without a terminal.
+    // 5c. Every migration this build requires must be applied — not just "the
+    // latest row exists". MIGRATION_CHECKPOINTS mirrors prisma/migrations
+    // (CI's deployment-contract check enforces that).
     try {
       const rows = await db.$queryRaw<{ migration_name: string }[]>`
         SELECT migration_name FROM _prisma_migrations
-        WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL
-        ORDER BY migration_name DESC LIMIT 1`;
-      checks.push({ name: "migrations", status: "pass", message: `Latest applied: ${rows[0]?.migration_name ?? "none"}` });
+        WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL`;
+      const missing = missingMigrations(rows.map((r) => r.migration_name));
+      const latest = rows.map((r) => r.migration_name).sort().at(-1) ?? "none";
+      checks.push(missing.length
+        ? { name: "migrations", status: "fail", message: `${missing.length} required migration(s) not applied: ${missing.join(", ")}` }
+        : { name: "migrations", status: "pass", message: `All ${MIGRATION_CHECKPOINTS.length} required migrations applied. Latest: ${latest}` });
     } catch {
       checks.push({ name: "migrations", status: "warning", message: "Could not read migration history." });
     }

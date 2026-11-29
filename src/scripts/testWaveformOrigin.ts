@@ -29,14 +29,16 @@ const bytes = new Uint8Array([1, 2, 3]).buffer;
 
 function fakeFetch(behaviour: "ok" | 404 | "cors" | "abort") {
   const calls: string[] = [];
-  const impl = (async (url: string) => {
+  const inits: RequestInit[] = [];
+  const impl = (async (url: string, init: RequestInit) => {
     calls.push(String(url));
+    inits.push(init);
     if (behaviour === "cors") throw new TypeError("Failed to fetch");
     if (behaviour === "abort") throw Object.assign(new Error("aborted"), { name: "AbortError" });
     if (behaviour === 404) return { ok: false, status: 404, arrayBuffer: async () => bytes } as Response;
     return { ok: true, status: 200, arrayBuffer: async () => bytes } as Response;
   }) as unknown as typeof fetch;
-  return { impl, calls };
+  return { impl, calls, inits };
 }
 
 (async () => {
@@ -69,6 +71,8 @@ function fakeFetch(behaviour: "ok" | 404 | "cors" | "abort") {
     const r = await readAudioForWaveform(url, { pageOrigin: PAGE, trusted: TRUSTED, fetchImpl: f.impl });
     assert(r.ok && r.buf.byteLength === 3, JSON.stringify(r));
     assert(f.calls[0] === url, "fetched the exact url");
+    // The bucket sends no Vary: Origin; a cached no-CORS copy from <audio> would fail this read.
+    assert(f.inits[0]?.mode === "cors" && f.inits[0]?.cache === "no-store", "CORS read that bypasses the HTTP cache");
   });
 
   await check("unsupported origins are refused without any request", async () => {

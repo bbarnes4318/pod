@@ -39,7 +39,10 @@ export async function readAudioForWaveform(
 ): Promise<AudioReadResult> {
   if (!canReadAudio(url, opts.pageOrigin, opts.trusted)) return { ok: false, reason: "the audio is not on a trusted storage host" };
   try {
-    const res = await (opts.fetchImpl ?? fetch)(url, { mode: "cors", signal: opts.signal });
+    // no-store: the <audio> element fetches the same URL without an Origin
+    // header, and the bucket sends no `Vary: Origin`, so a cached copy has no
+    // Access-Control-Allow-Origin and would fail this CORS read.
+    const res = await (opts.fetchImpl ?? fetch)(url, { mode: "cors", cache: "no-store", signal: opts.signal });
     if (!res.ok) return { ok: false, reason: `the audio file answered ${res.status}` };
     return { ok: true, buf: await res.arrayBuffer() };
   } catch (e) {
