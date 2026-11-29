@@ -58,12 +58,12 @@ server.
 | --- | --- | --- |
 | `bash scripts/ci/run.sh full`, first run (the new suites had never executed) | `5c7f260` | `full: FAIL  52 passed, 3 failed, 0 blocked` — `integration-analytics` 29/32, `integration-redis-protection` 8 passed 1 failed, `integration-production-pipeline` 24 passed 15 failed |
 | `bash scripts/ci/run.sh full`, after the fixes | `871b28a` | `full: PASS  55 passed, 0 failed, 0 blocked in 13m19s` (exit 0) |
-| `bash scripts/ci/run.sh full`, final | `0dcb4e7` | pending (running) |
-| — per suite, final: `audio-library-query` · `integration-analytics` · `integration-audio-library` · `integration-redis-protection` · `integration-production-pipeline` | `0dcb4e7` | pending (running) |
+| `bash scripts/ci/run.sh full`, final | `0dcb4e7` | `full: PASS  55 passed, 0 failed, 0 blocked in 10m42s` (exit 0; image built and booted) |
+| — per suite, final: `audio-library-query` · `integration-analytics` · `integration-audio-library` · `integration-redis-protection` · `integration-production-pipeline` | `0dcb4e7` | `15 passed, 0 failed` · `analytics: 32/32 checks passed` · `9 passed, 0 failed` · `9 passed, 0 failed` · `39 passed, 0 failed` |
 | Playwright, assertion suites (everything except `studio-screenshots`), 3 widths — first pass | `871b28a` (fixes hot-reloaded mid-run) | `375 passed, 3 failed, 237 skipped` (2× brief drafting crash, 1× rundown overrides assertion; both fixed) |
 | Playwright, same, clean | `85e0d86` | `379 passed, 0 failed, 236 skipped` |
-| Playwright, same, final | `0dcb4e7` | pending (running) |
-| Screenshots of changed screens only: create, shows-new, shows-detail, episode-detail, audio (charcoal + light) and two states (Quick Start proposal, rundown with brief), 1440/768/390 → `docs/ux-audit/final-acceptance/` | `9cb4087` | `36 passed`; no capture wider than its viewport |
+| Playwright, same, final | `0dcb4e7` | `379 passed, 0 failed, 236 skipped` (10.3m, exit 0) |
+| Screenshots of changed screens only: create, shows-new, shows-detail, episode-detail, audio (charcoal + light) and two states (Quick Start proposal, rundown with brief), 1440/768/390 → `docs/ux-audit/final-acceptance/` | `9cb4087` | `36 passed`; no capture wider than its viewport. `docs/screenshots/studio-rundown/*` are re-written by `studio-rundown.spec` itself; committed from the final run |
 
 Skips are the suites' own desktop-only guards on tablet/mobile. No test was
 skipped, weakened or deleted; one assertion was extended (`studio-rundown`
