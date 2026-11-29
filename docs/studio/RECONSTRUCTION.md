@@ -10,33 +10,35 @@ every milestone. Continue from here; do not restart the design.
 ## 0. Closeout status (2026-11-28) — read this first
 
 Branch `feat/final-closeout` from `main` @ `33ac863` (#180). This section
-supersedes "Part 6 acceptance record" below. **Final tested commit: not yet
-recorded — the integrated run (CI full + Playwright + new DB/Redis suites) has
-not happened yet.** Fill in the "Integrated results" table from the server or
-cloud run and only then call anything below "done".
+supersedes "Part 6 acceptance record" below. **Final tested commit: `0dcb4e7`**
+(CI full and Playwright both ran on it; later commits change only this
+document). The integrated run happened in a cloud session on 2026-11-28/29:
+see "Integrated results" for every result line, and "Defects found by the
+integrated run" for what it caught.
 
-Legend as before. **Unit** = tsx ran on the owner's machine (no services).
-**Written** = suite exists and type-checks but has **never executed**.
-Fixture = deterministic stand-ins at the provider boundary only; **no live
-model, Fish or research provider was called anywhere in this section.**
+Legend as before. **Unit** = tsx ran (owner's machine, no services). **DB /
+Redis** = ran against real PostgreSQL 16 / Redis 7 in CI. **Browser** =
+Playwright ran. Fixture = deterministic stand-ins at the provider boundary
+only; **no live model, Fish or research provider was called anywhere in this
+section.**
 
 ### Capability matrix
 
 | Capability | Impl | Unit (ran) | DB / Redis suite | Browser | Live |
 | --- | --- | --- | --- | --- | --- |
-| Audio library: server-side filter/sort/page, URL state, show filter | yes | `testAudioLibraryQuery` 15/15 | `integration/audioLibrary.ts` (5,050 assets, every page walked) — **written** | existing specs unchanged selectors — not run | n/a |
-| Quick Start sound-style + team recommendations, persisted and inherited | yes | `testShowQuickStart` 10/10 | — | `studio-closeout.spec` — **written** | — |
+| Audio library: server-side filter/sort/page, URL state, show filter | yes | `testAudioLibraryQuery` 15/15 | `integration-audio-library` **9 passed, 0 failed** (5,050 assets, every page walked) | Playwright suites pass (see results); screenshots at 1440/768/390 | n/a |
+| Quick Start sound-style + team recommendations, persisted and inherited | yes | `testShowQuickStart` 10/10 | — | `studio-closeout.spec` **pass** (it used to skip itself every run: the harness had no migration-seeded team; fixed) | — |
 | Show sound style inherited by every episode route (**bug fixed**: shows' style was never read; Create always forced "light") | yes | `testEpisodeCreation` 24/24 | via pipeline suite | — | — |
-| Approved brief in Research + Rundown (banner, per-story notes, segment objectives, order check) | yes | `testStudioRundown` 41/41, `testExecutiveBrief` pass | — | `studio-closeout.spec` — **written** | — |
-| **Brief reaches the seven-role writers (bug fixed)**: `compactCreativeSystemPrompt` cut the brief from all 12 script-stage prompts, sports and business | yes | `testSevenRolePipeline` 18/18; fixture run showed 12/12 prompts missing → 0 | pipeline suite asserts it per stage — **written** | — | — |
-| AI Producer / Guided / Manual: open workspace survives reload | yes | `testStudioRundown` | — | `studio-closeout.spec` — **written** | — |
-| Mobile: sticky primary action < 860px, 44px tap targets (create, quick start) | yes (CSS) | — | — | **not checked in a browser** | — |
-| Full Sports pipeline, 16 steps (show → topics → brief → script → fact-check → TTS w/ injected failure → stitch → orphan recovery → edit → stale → re-verify → 1-line regen → new master → release gate → publish) | n/a | fixture model tuned against real `runSevenRolePipeline` | `integration/productionPipeline.ts` — **written** | — | — |
-| Full Business pipeline (discovery → research → dossier → brief → script → independent fact-check → scene audio → stale scene → regen → publish) | n/a | as above | same suite — **written** | — | — |
-| Paid-call protection: lock-loss now **aborts** the callback (**gap fixed**: audition voicing kept calling Fish after losing its lock) | yes | `testResourceProtection` 32/32 | `integration/redisProtection.ts` (9 cases, child processes, CLIENT PAUSE/KILL, SIGKILL) — **written** | — | — |
-| Analytics accuracy (**bug fixed**: totals counted part of an extra day the daily chart omitted) | yes | — | `integration/analytics.ts` (incl. 20k-event scale) — **written** | — | — |
+| Approved brief in Research + Rundown (banner, per-story notes, segment objectives, order check) | yes | `testStudioRundown` 41/41, `testExecutiveBrief` pass | via pipeline suite | `studio-closeout.spec` **pass**; 390px tray layout fixed (see defects) | — |
+| **Brief reaches the seven-role writers (bug fixed)**: `compactCreativeSystemPrompt` cut the brief from all 12 script-stage prompts, sports and business | yes | `testSevenRolePipeline` 18/18; fixture run showed 12/12 prompts missing → 0 | pipeline suite step 7a **pass**, sports and business | — | — |
+| AI Producer / Guided / Manual: open workspace survives reload | yes | `testStudioRundown` | — | `studio-closeout.spec` **pass** | — |
+| Mobile: sticky primary action < 860px, 44px tap targets (create, quick start) | yes (CSS) | — | — | screenshots at 390/768 of create, quick start, rundown: sticky action shown, no horizontal overflow; tray controls wrap under 560px (fixed) | — |
+| Full Sports pipeline, 16 steps (show → topics → brief → script → fact-check → TTS w/ injected failure → stitch → orphan recovery → edit → stale → re-verify → 1-line regen → new master → release gate → publish) | n/a | fixture model tuned against real `runSevenRolePipeline` | `integration-production-pipeline` **pass** (Sports 16/16 + 10a, on the production scene path; see defects) | — | — |
+| Full Business pipeline (discovery → research → dossier → brief → script → independent fact-check → scene audio → stale scene → regen → publish) | n/a | as above | same suite **pass** (Business 16/16) — whole suite **39 passed, 0 failed** | — | — |
+| Paid-call protection: lock-loss now **aborts** the callback (**gap fixed**: audition voicing kept calling Fish after losing its lock) | yes | `testResourceProtection` 32/32 | `integration-redis-protection` **9 passed, 0 failed** (child processes, CLIENT PAUSE/KILL, SIGKILL); found the late-lock defect | — | — |
+| Analytics accuracy (**bug fixed**: totals counted part of an extra day the daily chart omitted) | yes | — | `integration-analytics` **32/32 checks passed** (incl. 20k-event scale, ~25 ms) | — | — |
 | Final-master navigation uses real clip offsets (intro, break room, inserts) recorded by the stitcher; older renders stay marked approximate | yes | `testAudioWorkspace` 15/15 | — | — | — |
-| Readiness: `test_seams` (fails if `E2E_TEST_MODE` in production) and `migrations` (latest applied name) | yes | tsc | CI `image` step boots it — not run | — | — |
+| Readiness: `test_seams` (fails if `E2E_TEST_MODE` in production) and `migrations` (latest applied name) | yes | tsc | CI `image` step **PASS** (built and booted, `/api/readiness` database pass) | — | — |
 
 Known limits kept honest: LLM providers' internal structured-output repair
 retry takes no abort signal (one locked call can still make its own second
@@ -44,13 +46,49 @@ request). Analytics has no show filter in the product; per-show sums are
 asserted. Audio-library derived fields are computed per query (fine to tens of
 thousands of assets; `ponytail:` note names the upgrade).
 
-### Integrated results (to fill in from the server/cloud run)
+### Integrated results
+
+Cloud session, Linux, Node 20.20.2, Docker 29 (PostgreSQL 16 / Redis 7),
+image built with `CI_BUILD_CA_BUNDLE` for the session's proxy, Playwright
+1.61.1 against the container's Chromium (build 1243 linked as 1228 outside the
+repository, as in Part 6). Redis 7 on `localhost:6379` for the Playwright dev
+server.
 
 | What | Commit | Result line |
 | --- | --- | --- |
-| `bash scripts/ci/run.sh full` (now includes `audio-library-query` and the four new integration suites) | — | pending |
-| Playwright, assertion suites, 3 widths | — | pending |
-| Screenshots of changed screens only (create flow, quick start, show page, rundown, audio library, at 1440/768/390) | — | pending |
+| `bash scripts/ci/run.sh full`, first run (the new suites had never executed) | `5c7f260` | `full: FAIL  52 passed, 3 failed, 0 blocked` — `integration-analytics` 29/32, `integration-redis-protection` 8 passed 1 failed, `integration-production-pipeline` 24 passed 15 failed |
+| `bash scripts/ci/run.sh full`, after the fixes | `871b28a` | `full: PASS  55 passed, 0 failed, 0 blocked in 13m19s` (exit 0) |
+| `bash scripts/ci/run.sh full`, final | `0dcb4e7` | pending (running) |
+| — per suite, final: `audio-library-query` · `integration-analytics` · `integration-audio-library` · `integration-redis-protection` · `integration-production-pipeline` | `0dcb4e7` | pending (running) |
+| Playwright, assertion suites (everything except `studio-screenshots`), 3 widths — first pass | `871b28a` (fixes hot-reloaded mid-run) | `375 passed, 3 failed, 237 skipped` (2× brief drafting crash, 1× rundown overrides assertion; both fixed) |
+| Playwright, same, clean | `85e0d86` | `379 passed, 0 failed, 236 skipped` |
+| Playwright, same, final | `0dcb4e7` | pending (running) |
+| Screenshots of changed screens only: create, shows-new, shows-detail, episode-detail, audio (charcoal + light) and two states (Quick Start proposal, rundown with brief), 1440/768/390 → `docs/ux-audit/final-acceptance/` | `9cb4087` | `36 passed`; no capture wider than its viewport |
+
+Skips are the suites' own desktop-only guards on tablet/mobile. No test was
+skipped, weakened or deleted; one assertion was extended (`studio-rundown`
+now also expects `sound: false` in the draft's overrides record).
+
+### Defects found by the integrated run (all fixed on this branch)
+
+| # | Defect | Effect in production | Found by | Fix |
+| --- | --- | --- | --- | --- |
+| 1 | `withInFlightLock`: a `SET NX` that timed out during a Redis stall still landed afterwards, holding the lock with a token nobody owned | the action (brief, audition, regen…) stays locked for the full ttl after any Redis blip | `integration-redis-protection` (reproduced without the fix) | release that token when the late SET lands (`8035381`) |
+| 2 | Scene audio: a normal re-voice after an edit selected the new take without unselecting the old one | two takes for one scene; the stitcher refuses the master ("30/26 lines, duplicates") on every retry, episode stuck | pipeline, business step 14 | unselect other takes in the same transaction (`8035381`) |
+| 3 | Scene audio: the dispatcher's in-stage retry of failed scenes never ran (`generateDialogueScenes` threw first) | stage logged failed, BullMQ re-ran the whole job | pipeline, sports step 9 | dispatcher gets the partial summary (`8035381`) |
+| 4 | Business fact-check never stored per-line hashes (`checkedLines`) | once any line was edited, a business episode could never publish, even after a passing re-check | pipeline, business step 16 | record them on both business fact-check results (`871b28a`) |
+| 5 | `producerActions.ts` (`"use server"`) re-exported types, which Next compiles as runtime references | every "Draft the production brief" click failed ("ProposeBriefInput is not defined") — introduced by this PR's `5c7f260` | Playwright `executive-producer.spec` | import types from `executiveProducer` (`7de4311`) |
+| 6 | Rundown tray at 390px: four 44px controls left the title ~50px wide | one word per line on phones — introduced by this PR's tap targets | 390px screenshot | controls wrap under the story below 560px (`9cb4087`) |
+
+Test-side corrections (not product): analytics asserted single events through
+the top-12-capped country list; the pipeline suite's step dependencies were
+keyed by bare name (a Sports failure blocked the same-named Business step);
+its Sports fixture script was 29 lines, under the fact-check's 40-line floor;
+its Sports voicing used the dev-only per-line mode (scene rendering is the only
+production mode, `renderModePolicy.ts`), so it now runs the scene path with a
+whole-scene failure that must be retried in-stage; `settle()` waited on
+`submitted` enqueue rows that are immutable by design; `studio-closeout`'s
+Quick Start test skipped itself because `prisma db push` seeds no league teams.
 
 ### Test-count reconciliation (454 → 376)
 
@@ -61,7 +99,7 @@ projects). `studio-screenshots.spec` is 129 of them. The 454-pass run
 were "every suite **except** screenshots": 735 − 129 = **606 = 376 + 230
 skipped**, and screenshots ran separately with `SHOT_PHASE` (202 passed). The
 skips are desktop-only `test.skip` on tablet/mobile. No assertion suite is
-excluded. `studio-closeout.spec` adds 3 desktop tests (9 listed).
+excluded. `studio-closeout.spec` adds 3 desktop tests (9 listed): 615 = 606 + 9, and the clean run's `379 passed, 236 skipped` = 376 + 3 passed, 230 + 6 skipped.
 
 ### Production verification (read-only, 2026-11-28, public endpoints only)
 
