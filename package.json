@@ -51,6 +51,7 @@
     "test:world-class-learning": "tsx --conditions=react-server src/scripts/testWorldClassLearning.ts",
     "sample:human-dialogue": "tsx --conditions=react-server src/scripts/produceHumanDialogueAudition.ts",
     "test:waveform-analysis": "tsx src/scripts/testWaveformAnalysis.ts",
+    "test:waveform-origin": "tsx src/scripts/testWaveformOrigin.ts",
     "test:sound-direction-policy": "tsx --conditions=react-server src/scripts/testSoundDirectionPolicy.ts",
     "test:post-tts-director": "tsx --conditions=react-server src/scripts/testPostTtsDirector.ts",
     "test:cue-fitting": "tsx src/scripts/testCueFitting.ts",

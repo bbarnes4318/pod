@@ -6,6 +6,7 @@
 // it, we say so; nothing is drawn that was not measured from the file.
 
 import React, { useEffect, useRef, useState } from "react";
+import { readAudioForWaveform } from "@/lib/audioOrigin";
 
 /** Peak (max |sample|) per bucket, 0..1. Exported for the self-check. */
 export function peaksFrom(samples: Float32Array, buckets: number): number[] {
@@ -30,7 +31,7 @@ const BUCKETS = 1200;
 // 45-minute episode (~22M samples instead of ~120M at 44.1 kHz stereo).
 const DECODE_RATE = 8000;
 
-export default function MixWaveform({ url, atFraction, onSeek }: { url: string; atFraction: number; onSeek: (fraction: number) => void }) {
+export default function MixWaveform({ url, atFraction, onSeek, trustedOrigins = [] }: { url: string; atFraction: number; onSeek: (fraction: number) => void; trustedOrigins?: string[] }) {
   const [state, setState] = useState<"idle" | "loading" | "ready" | "unavailable">("idle");
   const [reason, setReason] = useState("");
   // Peaks are stored WITH the url they were measured from, and only drawn while
@@ -54,19 +55,24 @@ export default function MixWaveform({ url, atFraction, onSeek }: { url: string; 
     abortRef.current = ac;
     const forUrl = url;
     setState("loading");
+    // Trusted origins only (page + the app's storage host); see lib/audioOrigin.ts.
+    const read = await readAudioForWaveform(forUrl, { pageOrigin: window.location.origin, trusted: trustedOrigins, signal: ac.signal });
+    if (read.ok === false) {
+      if (read.aborted || ac.signal.aborted) return;
+      setReason(read.reason);
+      setState("unavailable");
+      return;
+    }
+    if (ac.signal.aborted) return;
     try {
-      const res = await fetch(forUrl, { mode: "cors", signal: ac.signal });
-      if (!res.ok) throw new Error(`the audio file answered ${res.status}`);
-      const buf = await res.arrayBuffer();
-      if (ac.signal.aborted) return;
       const ctx = new OfflineAudioContext(1, 1, DECODE_RATE);
-      const audio = await ctx.decodeAudioData(buf);
+      const audio = await ctx.decodeAudioData(read.buf);
       if (ac.signal.aborted) return; // the user moved to another render meanwhile
       setPeaks({ url: forUrl, data: peaksFrom(audio.getChannelData(0), BUCKETS) });
       setState("ready");
     } catch (e: any) {
-      if (ac.signal.aborted || e?.name === "AbortError") return;
-      setReason(e?.name === "TypeError" ? "the audio host does not let the browser read the file" : e?.message || "the browser could not decode it");
+      if (ac.signal.aborted) return;
+      setReason(e?.message || "the browser could not decode it");
       setState("unavailable");
     }
   };

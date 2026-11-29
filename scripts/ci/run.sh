@@ -449,6 +449,7 @@ QUALITY_STEPS=(
   "business-intelligence|npm run test:business-intelligence"
   "business-engine|npm run test:business-engine"
   "business-integration|npm run test:business-integration"
+  "waveform-origin|npm run test:waveform-origin"
 )
 
 do_quality() {
