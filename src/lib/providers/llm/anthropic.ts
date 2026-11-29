@@ -4,6 +4,7 @@ import { categoryOf } from "./errors";
 import { numberFromEnv } from "./openaiCompatible";
 import { creativeDomainEffort, isBusinessDomain } from "../../services/creativeDomain";
 import { isMalformedJsonError } from "../../business/schemaInstructions";
+import { assertPaidCallAllowed, isPaidCallAborted, paidCallPause } from "./paidCallSignal";
 
 /**
  * Wall-clock ceiling on ONE Anthropic HTTP attempt.
@@ -379,6 +380,9 @@ export class AnthropicLLMProvider implements LLMProvider {
     let lastErr: Error | null = null;
 
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      // Every HTTP request (first try, retry, structured repair) stops here
+      // once the caller's in-flight lock is lost.
+      assertPaidCallAllowed();
       if (call) {
         if (call.requests >= call.budget) {
           // Deliberately not phrased as a JSON error: nothing above may retry it.
@@ -458,8 +462,9 @@ export class AnthropicLLMProvider implements LLMProvider {
         const retryAfter = Number(response.headers.get("retry-after"));
         const delayMs = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 2000 * Math.pow(4, attempt);
         console.warn(`[Anthropic] ${response.status} — retrying in ${Math.round(delayMs / 1000)}s (attempt ${attempt + 1}/${maxRetries}).`);
-        await new Promise((r) => setTimeout(r, delayMs));
+        await paidCallPause(delayMs);
       } catch (err: any) {
+        if (isPaidCallAborted(err)) throw err; // lock lost during back-off: no retry
         if (err === lastErr) throw err; // non-retryable API error re-thrown above
         if (call && call.requests >= call.budget) throw err; // nothing left to retry with
         // Network-level failure — retry unless out of attempts
@@ -469,7 +474,7 @@ export class AnthropicLLMProvider implements LLMProvider {
         // hid a 4-minute timeout (and a doubled bill) in a live business run.
         const timedOut = controller.signal.aborted;
         console.warn(`[Anthropic] ${timedOut ? `request timed out after ${Math.round(anthropicRequestTimeoutMs() / 1000)}s` : `network error (${String(err?.message ?? err).slice(0, 120)})`} — retrying (attempt ${attempt + 1}/${maxRetries}). model=${this.model}`);
-        await new Promise((r) => setTimeout(r, 2000 * Math.pow(4, attempt)));
+        await paidCallPause(2000 * Math.pow(4, attempt));
       } finally {
         clearTimeout(timer);
       }

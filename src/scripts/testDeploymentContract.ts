@@ -17,7 +17,7 @@
 
 import fs from "fs";
 import path from "path";
-import { MIGRATION_CHECKPOINTS } from "../lib/services/migrationCheckpoints";
+import { MIGRATION_CHECKPOINTS, missingMigrations } from "../lib/services/migrationCheckpoints";
 
 let passed = 0, failed = 0;
 function assert(c: boolean, m: string) { if (!c) throw new Error(m); }
@@ -421,6 +421,19 @@ function run() {
 
     ok("Studio production is isolated from scheduled research queue starvation");
   } catch (e) { bad("Studio production is isolated from scheduled research queue starvation", e); }
+
+  // ---- readiness names every required migration that is not applied ----
+  try {
+    const all = MIGRATION_CHECKPOINTS.map((m) => m.name);
+    assert(missingMigrations(all).length === 0, "all applied -> nothing missing");
+    const gap = all.filter((_, i) => i !== 3);
+    assert(missingMigrations([...gap, "20990101000000_unknown_extra"]).join() === all[3],
+      "a hole in the middle is reported even when the latest is present");
+    assert(missingMigrations([]).length === all.length, "an empty history misses everything");
+    const route = fs.readFileSync(path.join(process.cwd(), "src/app/api/readiness/route.ts"), "utf8");
+    assert(/missingMigrations\(/.test(route) && /status: "fail"/.test(route), "readiness fails on a missing migration");
+    ok("readiness migration check requires every checkpoint, not only the latest");
+  } catch (e) { bad("readiness migration check requires every checkpoint, not only the latest", e); }
 
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) {

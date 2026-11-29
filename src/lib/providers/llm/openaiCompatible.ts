@@ -54,6 +54,7 @@ const TRANSPORT_RATE_WAIT_CEILING_MS = 5_000;
 import { ShapeContext, ShapeResult } from "./nvidiaRequestProfiles";
 import { readRoutingEnv } from "./routingEnv";
 import { LLMRole } from "./roles";
+import { assertPaidCallAllowed } from "./paidCallSignal";
 
 export interface OpenAICompatibleConfig {
   provider: string;
@@ -456,6 +457,8 @@ export abstract class OpenAICompatibleLLMProvider implements LLMProvider {
         await sleep(cooling);
       }
 
+      // No further paid request once the caller's in-flight lock is lost.
+      assertPaidCallAllowed();
       state.attempts++;
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), this.config.timeoutMs);

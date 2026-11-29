@@ -265,6 +265,12 @@ export const MIGRATION_CHECKPOINTS: MigrationCheckpoint[] = [
 export const EXPECTED_MIGRATION_COUNT = MIGRATION_CHECKPOINTS.length;
 export const BASELINE_MIGRATION = MIGRATION_CHECKPOINTS[0].name;
 
+/** Required migrations (in order) absent from the applied set. */
+export function missingMigrations(applied: Iterable<string>): string[] {
+  const have = new Set(applied);
+  return MIGRATION_CHECKPOINTS.map((m) => m.name).filter((n) => !have.has(n));
+}
+
 /** Migrations whose effects cannot be inferred from shape alone. */
 export const DATA_BEARING_MIGRATIONS = MIGRATION_CHECKPOINTS.filter((m) => !m.schemaEqualitySufficient);
 
